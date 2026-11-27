@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{NAME}} - Resume</title>
+<style>
+  @page {
+    size: A4;
+    margin: 8mm 17.5mm 7mm 12.5mm;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: "Latin Modern Roman", "Computer Modern", "CMU Serif", "Times New Roman", Times, serif;
+    font-size: 9.8pt;
+    line-height: 1.24;
+    color: #000;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  a {
+    color: #0000ff;
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+
+  /* Header - Matches LaTeX {\Huge \scshape \name} */
+  header {
+    text-align: center;
+    margin-bottom: 2pt;
+  }
+  h1 {
+    margin: 0 0 2.5pt 0;
+    font-size: 21pt;
+    font-weight: 400;
+    font-variant: small-caps;
+    letter-spacing: 1.8px;
+    line-height: 1.1;
+  }
+  .contact-line {
+    font-size: 9pt;
+    margin: 0;
+    letter-spacing: 0.2px;
+  }
+  .contact-line span + span::before {
+    content: " | ";
+    color: #000;
+  }
+
+  /* Section Headings - LaTeX \scshape\raggedright\normalsize with thin titlerule */
+  h2 {
+    margin: 4.5pt 0 1.8pt 0;
+    font-size: 10pt;
+    font-weight: 400;
+    font-variant: small-caps;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    border-bottom: 0.6pt solid #000;
+    padding-bottom: 1pt;
+  }
+
+  .content-block {
+    padding-left: 0.19in;
+  }
+
+  /* Entry row styling (LaTeX tabular* \extracolsep{\fill}) */
+  .entry {
+    margin-top: 2.2pt;
+    margin-bottom: 1.2pt;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .row-top {
+    font-size: 9.8pt;
+  }
+  .row-sub {
+    font-size: 9pt;
+  }
+  .meta {
+    font-weight: normal;
+    font-style: normal;
+    white-space: nowrap;
+    text-align: right;
+  }
+  .project-desc {
+    font-style: italic;
+    font-size: 9pt;
+    margin: 0.5pt 0 1.2pt 0;
+  }
+
+  /* Bullet lists - LaTeX itemize with tight spacing */
+  ul {
+    margin: 1.2pt 0 1.8pt 0;
+    padding-left: 14pt;
+    list-style-type: disc;
+  }
+  li {
+    margin-bottom: 1.2pt;
+    line-height: 1.22;
+  }
+  li strong, li b {
+    font-weight: bold;
+  }
+
+  /* Skills Table - LaTeX tabularx @{}>{\bfseries}p{4.0cm}@{}X@{} */
+  .skills-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 1.5pt;
+    font-size: 9pt;
+  }
+  .skills-table td {
+    padding: 1.2pt 0;
+    vertical-align: top;
+    line-height: 1.25;
+  }
+  .skills-table .label {
+    width: 145px;
+    font-weight: bold;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>{{NAME}}</h1>
+  <div class="contact-line">
+    <span><a href="tel:{{PHONE_CLEAN}}">{{PHONE}}</a></span>
+    <span><a href="mailto:{{EMAIL}}">{{EMAIL}}</a></span>
+    <span><a href="{{LINKEDIN_URL}}">LinkedIn</a></span>
+    <span><a href="{{GITHUB_URL}}">GitHub</a></span>
+    <span><a href="{{PORTFOLIO_URL}}">Portfolio</a></span>
+  </div>
+</header>
+
+<section>
+  <h2>Education</h2>
+  <div class="content-block">
+    <div class="entry">
+      <div class="row row-top">
+        <span><b>Indian Institute of Information Technology, Ranchi (2023 &ndash; 2027)</b></span>
+        <span class="meta">Ranchi, Jharkhand</span>
+      </div>
+      <div class="row row-sub">
+        <span>Bachelor of Technology in Computer Science</span>
+        <span class="meta">CGPA: 8.38/10</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Work Experience</h2>
+  <div class="content-block">
+    <!-- repeat per experience entry, ALWAYS in reverse-chronological order (most recent first) -->
+    <div class="entry">
+      <div class="row row-top">
+        <span><b>{{Company}}</b> - {{Role}}</span>
+        <span class="meta" style="font-style: italic;">{{Dates}}</span>
+      </div>
+      <ul>
+        <li>{{Achievement with job keywords and measurable impact}}</li>
+        <li>{{Achievement with job keywords and measurable impact}}</li>
+        <li>{{Achievement with job keywords and measurable impact}}</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Projects</h2>
+  <div class="content-block">
+    <!-- repeat per project entry in original order -->
+    <div class="entry">
+      <div class="row row-top">
+        <span><b>{{Project Name}}</b></span>
+        <span class="meta"><a href="{{DEMO_URL}}">Live Demo</a></span>
+      </div>
+      <div class="project-desc">{{One-line project description}}</div>
+      <ul>
+        <li><b>Tech:</b> {{Tech stack}}</li>
+        <li>{{Technical achievement highlighting architectural decisions}}</li>
+        <li>{{Technical achievement highlighting scale, security or latency}}</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Skills</h2>
+  <div class="content-block">
+    <table class="skills-table">
+      <tr>
+        <td class="label">Languages:</td>
+        <td>{{Languages}}</td>
+      </tr>
+      <tr>
+        <td class="label">Frameworks/Libraries:</td>
+        <td>{{Frameworks/Libraries prioritizing job requirements}}</td>
+      </tr>
+      <tr>
+        <td class="label">Cloud/Databases:</td>
+        <td>{{Cloud/Databases}}</td>
+      </tr>
+      <tr>
+        <td class="label">Developer Tools:</td>
+        <td>{{Developer Tools}}</td>
+      </tr>
+      <tr>
+        <td class="label">Coursework:</td>
+        <td>{{Coursework}}</td>
+      </tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>Achievements &amp; Coding Profile</h2>
+  <div class="content-block">
+    <ul>
+      <li><b>Coding Profiles:</b> <a href="https://leetcode.com/u/AbhijithKumarDev/">LeetCode</a> | <a href="https://codeforces.com/profile/AbhijithKumar07">Codeforces</a> | <a href="https://www.codechef.com/users/abhijith_07">CodeChef</a></li>
+      <li>Secured <b>Global Rank 103</b> (Round 1091) and <b>Rank 260</b> (Round 1087) on <b>Codeforces</b> (<b>Max Rating: 1495</b>).</li>
+      <li>Secured <b>Global Ranks 408, 508, and 786</b> in weekly contests out of <b>30,000+ participants</b> on <b>LeetCode</b> (<b>Top 3%</b>).</li>
+      <li>Attained a <b>3-Star rating (Max: 1749)</b> on <b>CodeChef</b>, securing <b>Global Ranks 23, 101, and 551</b> in Starters contests.</li>
+      <li>Actively solved <b>300+ algorithmic problems</b> and participated in <b>50+ coding contests</b>.</li>
+      <li>Recognized as a <b><a href="https://greatstack.dev/stars">GreatStack Stars Member</a></b> for impactful MERN implementation.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>Position of Responsibility</h2>
+  <div class="content-block">
+    <ul>
+      <li><b>Developer Community Manager</b> &ndash; Led and mentored a <b>50+ member</b> web development cohort by organizing <b>technical workshops</b>, facilitating <b>peer code reviews</b>, and driving structured <b>upskilling initiatives</b> to strengthen technical proficiency and foster continuous learning.</li>
+    </ul>
+  </div>
+</section>
+
+</body>
+</html>

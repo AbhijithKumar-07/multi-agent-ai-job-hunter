@@ -1,0 +1,7 @@
+node_modules/
+.env
+jobs/
+jobs_archive/
+tracker.json
+.DS_Store
+*.log
