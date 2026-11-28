@@ -68,7 +68,9 @@ The repository contains modular, standalone Node.js ES modules:
 | :--- | :--- | :--- |
 | `search-jobs.mjs` | `node scripts/search-jobs.mjs --query "sde intern" --location "India" --days 3` | Merges JSearch & Google Jobs results, applies recency filters, and extracts stipends. |
 | `hunter.mjs` | `node scripts/hunter.mjs find --domain company.com --first John --last Doe` | Verifies corporate email addresses via Hunter.io with confidence scores. |
-| `make-pdf.mjs` | `node scripts/make-pdf.mjs jobs/<slug>/resume.html` | Renders HTML resume into a crisp A4 PDF using headless Chromium. |
+| `make-pdf.mjs` | `node scripts/make-pdf.mjs jobs/<slug>/resume.tex` | Compiles authentic Overleaf LaTeX via standalone Tectonic engine in ~1.8s & verifies single-page fit. |
+| `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --init "<sheet_url_or_file>"` | Ingests Google Sheets/Excel, detects schema, groups by company & sends safe batches with jitter delays. |
+| `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Windows Task Scheduler for set-and-forget morning batch outreach (no Discord needed). |
 | `check-posting.mjs`| `node scripts/check-posting.mjs --url "<apply-url>"` | Validates if Greenhouse, Lever, or Ashby job postings are still active. |
 | `links.mjs` | `node scripts/links.mjs gmail --to "..." --subject "..." --body "..."` | Generates pre-filled 1-click Gmail compose links. |
 | `archive.mjs` | `node scripts/archive.mjs --olderThanDays 30` | Safely moves old job folders to `jobs_archive/` to keep your workspace clean. |
@@ -104,27 +106,39 @@ SERPAPI_KEY=your_serpapi_key
 
 # Optional: Hunter.io for finding & verifying corporate emails
 HUNTER_API_KEY=your_hunter_api_key
+
+# Gmail App Password for automated direct cold email dispatching
+GMAIL_USER=abhiyandrapu1106@gmail.com
+GMAIL_APP_PASSWORD=your_16_char_app_password
+
+# Optional: Discord Webhook URL for automated daily morning outreach alerts
+DISCORD_WEBHOOK_URL=your_discord_webhook_url
 ```
 
-> **Security Note:** `.env`, `jobs/`, `jobs_archive/`, and `tracker.json` are strictly ignored by `.gitignore` so your personal data and keys never leave your machine.
+> **Security Note:** `.env`, `jobs/`, `jobs_archive/`, `tracker.json`, and `data/*.json` are strictly ignored by `.gitignore` so your personal credentials and leads never leave your machine.
 
 ---
 
 ## 💬 Discord Commands Cheat Sheet
 
 * **Main Channel:**
-  * `scout find <role> in <location>` — Search jobs matching preferences (e.g. `scout find sde intern in Bengaluru`).
-  * `scout go 1, 3` — Select jobs from results to open threads and kick off research.
+  * `scout find <role> in <loc>` — Search fresh jobs matching preferences (e.g. `scout find sde intern in Bengaluru`).
+  * `scout go 1, 3` — Select jobs from search results to open threads and kick off research.
   * `scout go all` — Open threads for all discovered openings.
+  * `email to: <email>` — Single cold email (auto-infers company from domain, extracts recipient name, attaches base resume).
+  * `email batch <file_or_url>` — Ingests Excel, CSV, or Google Sheets URL, groups by company & auto-schedules daily morning batches.
+  * `email send now` — Immediately dispatch the next batch of cold emails without waiting for tomorrow morning.
+  * `email status` — View active campaign progress (sent, pending, failed counts).
+  * `email schedule <time>` — Auto-schedules daily morning batch runs via Windows Task Scheduler (e.g. `email schedule 10:00`).
   * `scout help` — Show the command reference card.
 * **Inside a Job Thread:**
   * `research` — Run company analysis and find referral prospects.
   * Reply `approved` to research — Automatically triggers `@resume`.
-  * `resume` — Re-tailors resume and compiles `resume.pdf`.
+  * `resume` — Re-tailors resume with ATS keywords and compiles 1-page `resume.pdf`.
   * Reply `approved` to resume — Automatically triggers `@email` and `@linkedin`.
-  * `email to: <email>` — Drafts referral email with 1-click Gmail link.
-  * `linkedin to: <Person Name>` — Generates connection note & follow-up message.
-  * `prep` — Generates company-specific interview coaching notes.
+  * `email to: <email>` — Drafts tailored referral email with 1-click Gmail link.
+  * `linkedin to: <Person Name>` — Generates connection note (<280 chars) & follow-up message.
+  * `prep` — Generates company-specific interview coaching notes & mock interview practice.
 
 ---
 
