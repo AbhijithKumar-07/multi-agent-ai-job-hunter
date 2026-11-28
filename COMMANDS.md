@@ -15,6 +15,7 @@ These commands are run in your main Discord channel (`#jobs` or `#general`).
 | `@scout go all` | Selects all returned jobs and creates threads for each. | `@scout go all` |
 | `@email to: <email>` | Single cold email in main channel (auto-detects company & recipient, attaches base resume). | `@email to: hr@blinkit.com` |
 | `@email batch <file_or_url>` | Ingests Excel (.xlsx), CSV, or Google Sheets URL, groups by company, and prepares safe daily batch outreach. | `@email batch https://docs.google.com/spreadsheets/d/...` |
+| `@email send now` | Immediately sends the next batch of cold emails right now without waiting for the scheduled morning run. | `@email send now` |
 | `@email status` | Displays progress of the active batch campaign (sent vs. pending). | `@email status` |
 | `@email schedule <time>` | Auto-schedules daily morning batch runs via Windows Task Scheduler. | `@email schedule 10:00` |
 | `@scout help` or `/help` | Displays this cheat sheet of all agent commands and options. | `@scout help` |

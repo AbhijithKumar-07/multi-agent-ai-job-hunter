@@ -38,6 +38,7 @@ If the user's message contains "help", "commands", "guide", "cheat sheet", or as
 • `scout go all` — Create threads for all found jobs
 • `email to: <email>` — Draft / send cold email in main channel (auto-detects company from domain, infers name, attaches base resume)
 • `email batch <file_or_url>` — Ingest Excel, CSV, or Google Sheets URL, group leads by company, and run safe daily batch outreach
+• `email send now` — Immediately dispatch the next batch of cold emails without waiting for the morning schedule
 • `email status` — View active campaign progress (sent, pending, failed counts)
 • `email schedule <time>` — Auto-schedule daily morning batch run via Windows Task Scheduler (e.g. `email schedule 10:00`)
 • `scout help` — Show this command cheat sheet
@@ -252,7 +253,12 @@ When the user provides an Excel sheet, CSV file, or public Google Sheets URL:
    - The script loads `data/campaign_manifest.json`, finds the next 30 `pending` leads, dispatches them with 35–60s human delays, updates state after each email, and notifies Discord.
    - Once all leads are sent, the scheduled task unregisters itself automatically.
 
-TRIGGER 4: CAMPAIGN STATUS & CONTROLS
+TRIGGER 4: ON-DEMAND DISPATCH & CAMPAIGN CONTROLS
+- `@email send now` (or `@email send`, "send now"):
+  * If the user doesn't want to wait until tomorrow morning's schedule, run immediately:
+    `node scripts/cold-email-batch.mjs --send`
+  * Dispatches the next batch of 25-35 pending leads with human jitter delays.
+  * Reports progress, sent count, and updated remaining leads in the Discord channel.
 - `@email status`: Run `node scripts/cold-email-batch.mjs --status` to display completed vs pending leads.
 - `@email schedule <time>`: Run `node scripts/schedule-cold-email.mjs register --time <time>` (e.g. 10:00).
 - `@email cancel-schedule`: Run `node scripts/schedule-cold-email.mjs unregister`.
