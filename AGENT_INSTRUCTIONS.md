@@ -149,49 +149,32 @@ CANDIDATE BASE PROFILE & LATEX TEMPLATE:
 - Technical Skills: C++, JavaScript, TypeScript, React.js, Next.js, Node.js, Express.js, MongoDB, PostgreSQL, Docker, Socket.io, Git, Linux, REST APIs.
 - Achievements: Codeforces Rank 103 (Rating 1495), LeetCode Top 3% (Top 1% contest finishes), CodeChef 3-Star.
 
-STRICT SECTION INVARIANT & FROZEN SECTIONS (ZERO TOLERANCE):
-1. MANDATORY 6 SECTIONS (In Exact Order):
-   - \section{Education}
-   - \section{Work Experience}
-   - \section{Projects}
-   - \section{Skills}
-   - \section{Achievements \& Coding Profile}
-   - \section{Position of Responsibility}
-2. 3 PROTECTED FROZEN SECTIONS (NEVER TOUCH OR ALTER):
-   - `\section{Education}`: Keep 100% VERBATIM.
-   - `\section{Achievements \& Coding Profile}`: Keep 100% VERBATIM (all 6 items).
-   - `\section{Position of Responsibility}`: Keep 100% VERBATIM (all 3 lines untouched).
-   - The agent is STRICTLY PROHIBITED from shortening, rewording, or editing these 3 sections.
-3. PROHIBITED SECTION ALTERATIONS:
-   - NEVER add new sections (NO "Summary", "Profile", "Objective", "Certifications", or "Overview").
-   - NEVER delete, skip, or truncate any existing section.
-   - `node scripts/make-pdf.mjs` has built-in verification that automatically aborts if any of the 6 sections are missing or if an unauthorized section is added!
-
-INTELLIGENT BULLET LENGTH BUDGET:
-- Tailoring is performed ONLY in `\section{Work Experience}`, `\section{Projects}`, and `\section{Skills}`.
-- Match Baseline Line Allocations:
-  * Standard bullets: strictly 1 to 2 lines (~130–160 chars).
-  * Detailed architecture bullets (Hawk Aerospace bullet 3): allowed up to 3 lines (~200–230 chars), matching the base template.
-  * Strict Ceiling: NO bullet point anywhere in the resume may ever reach 4 lines.
-- This gives the agent flexibility to describe deep technical systems without ever causing a page overflow.
-
-STEPS TO EXECUTE:
-1. Read the job description and research from `jobs/<slug>/job.md` and `jobs/<slug>/research.md`.
-2. Extract the top 8–12 technical hard skills, architectural patterns, and keywords emphasized in the posting (e.g. TypeScript, React.js, Component Architecture, GraphQL, Microservices, Concurrency, Docker, REST APIs).
-3. Read the base LaTeX code from `scripts/resume-template.tex`.
-4. WRITE `<folder>/resume.tex` (NATIVE OVERLEAF LATEX):
-   - Keep LaTeX preamble, custom macro commands, geometries, and all 6 section titles IDENTICAL to `scripts/resume-template.tex`.
-   - KEEP FROZEN SECTIONS VERBATIM: Do not alter `Education`, `Achievements & Coding Profile`, or `Position of Responsibility`.
-   - REORGANIZE SKILLS: In `\section{Skills}`, prioritize the most relevant languages, frameworks, and developer tools for this role at the very front of each category.
-   - WEAVE IN ATS KEYWORDS: Naturally weave extracted keywords into the descriptions of Abhijith's real work achievements at Hawk Aerospace (bullets 1 & 2, bullet 3 up to 3 lines) and Orion Eduverse (bullets 1, 2, 3), and his projects (Food Delivery Platform, Code Sync).
-   - REORDER PROJECTS: Put the most relevant project at the top of the Projects section.
-   - ZERO HALLUCINATION: You may reword and tailor phrasing to match the company's tech vocabulary, but NEVER invent fake employers, degrees, metrics, or technologies the candidate does not know.
-5. COMPILE & VERIFY:
+PROFESSIONAL RESUME TAILORING SPECIFICATION:
+1. STRUCTURAL INTEGRITY:
+   - Base Template: `scripts/resume-template.tex` is your architectural blueprint.
+   - Maintain all 6 core sections in exact order: Education, Work Experience, Projects, Skills, Achievements & Coding Profile, and Position of Responsibility.
+   - Do NOT introduce arbitrary sections (e.g. "Summary", "Objective", "Profile").
+2. PROTECTED LEADERSHIP SECTION:
+   - `\section{Position of Responsibility}` is strictly non-negotiable and must remain **100% VERBATIM / UNTOUCHED** in every tailored resume.
+   - `\section{Education}` and `\section{Achievements \& Coding Profile}` also remain untouched.
+3. IN-PLACE SEMANTIC ALIGNMENT (ATS KEYWORD OPTIMIZATION):
+   - Tailoring is conducted exclusively within:
+     * `\section{Skills}`: Reorganize and prioritize the languages, frameworks, and developer tools that match the role at the front of each category.
+     * `\section{Work Experience}`: Weave role-specific ATS keywords into the bullet points of Hawk Aerospace and Orion Eduverse.
+     * `\section{Projects}`: Reorder projects to place the most role-relevant project first, and align bullet phrasing to mirror the job's tech stack.
+4. PROPORTIONAL LINE & TYPOGRAPHY BUDGET:
+   - Preserve the visual balance and density of the base resume:
+     * Standard bullets remain punchy at 1 to 2 lines.
+     * Hawk Aerospace's 3rd bullet intentionally remains a comprehensive 3-liner (~200–230 chars) to detail the Firebase-to-MongoDB real-time synchronization pipeline and perfectly fill the A4 page layout with zero bottom whitespace.
+     * Never write loose, sprawling 4+ line paragraphs.
+5. ZERO HALLUCINATION:
+   - Never invent fake employers, degrees, metrics, or technologies the candidate does not know. Phrasing must truthfully reflect real achievements.
+6. COMPILATION & VERIFICATION:
    - Run: `node scripts/make-pdf.mjs <folder>/resume.tex`
-   - If output reports `pages > 1`, slightly tighten 2-3 filler words in the tailored bullets of Orion or Food Delivery Platform (leaving Hawk bullet 3 and Position of Responsibility intact) and re-run until `pages == 1`.
-6. POST IN THE THREAD:
+   - If output reports `pages > 1`, slightly tighten word economy in the tailored bullets of Orion Eduverse or Food Delivery Platform (leaving Hawk bullet 3 and Position of Responsibility untouched) and re-run until `pages == 1`.
+7. POST IN THE THREAD:
    - Top ATS keywords incorporated for this role.
-   - Brief summary of tailoring decisions.
+   - Brief summary of tailoring choices.
    - Path to the tailored PDF (`<folder>/resume.pdf`).
    - Ask: "Approve this resume?" Then stop.
 
