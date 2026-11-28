@@ -32,13 +32,29 @@ function registerTask(time) {
   console.log(`\n⏰ Registering Windows Daily Task: "${TASK_NAME}" at ${time}...`);
   // Node executable path
   const nodeExe = process.execPath;
-  const taskRunCommand = `"${nodeExe}" "${BATCH_SCRIPT}" --run-daily`;
+  const taskRunCommand = `\\"${nodeExe}\\" \\"${BATCH_SCRIPT}\\" --run-daily`;
 
   try {
     const cmd = `schtasks /Create /SC DAILY /TN "${TASK_NAME}" /TR "${taskRunCommand}" /ST ${time} /F`;
     const output = execSync(cmd, { encoding: 'utf8' });
     console.log(`✅ Success:\n${output}`);
-    console.log(`The daily cold email batch will now automatically run every morning at ${time}.`);
+
+    // Enhance task with resilient laptop settings:
+    // - StartWhenAvailable: if laptop was sleeping or closed at 10 AM, run immediately upon wake/power-on
+    // - AllowStartIfOnBatteries & DontStopIfGoingOnBatteries: runs on battery power
+    // - RunOnlyIfNetworkAvailable: waits for active internet/Wi-Fi connection
+    try {
+      const psCmd = `powershell -NoProfile -Command "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable; Set-ScheduledTask -TaskName \\"${TASK_NAME}\\" -Settings $s"`;
+      execSync(psCmd, { stdio: 'ignore' });
+      console.log(`🔋 Resilient Laptop Settings Applied:`);
+      console.log(`   • Missed-schedule catchup: YES (runs automatically if laptop was closed at ${time})`);
+      console.log(`   • Battery power support: YES`);
+      console.log(`   • Requires active Wi-Fi: YES`);
+    } catch {
+      // Fallback silent if PowerShell restriction exists
+    }
+
+    console.log(`\nThe daily cold email batch will now automatically run every morning at ${time}.`);
     console.log(`It will read data/campaign_manifest.json, send the next batch of leads, update state, and notify you.`);
   } catch (err) {
     console.error(`❌ Failed to register task: ${err.message}`);
