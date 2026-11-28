@@ -13,6 +13,10 @@ These commands are run in your main Discord channel (`#jobs` or `#general`).
 | `@scout find <query> in <location>` | Searches JSearch & SerpApi for live postings matching your preferences. | `@scout find frontend intern in Bengaluru` |
 | `@scout go 1, 3, 4` | Selects specific jobs from the search results, creates folders under `jobs/`, opens threads, and kicks off `@research`. | `@scout go 1, 2` |
 | `@scout go all` | Selects all returned jobs and creates threads for each. | `@scout go all` |
+| `@email to: <email>` | Single cold email in main channel (auto-detects company & recipient, attaches base resume). | `@email to: hr@blinkit.com` |
+| `@email batch <file_or_url>` | Ingests Excel (.xlsx), CSV, or Google Sheets URL, groups by company, and prepares safe daily batch outreach. | `@email batch https://docs.google.com/spreadsheets/d/...` |
+| `@email status` | Displays progress of the active batch campaign (sent vs. pending). | `@email status` |
+| `@email schedule <time>` | Auto-schedules daily morning batch runs via Windows Task Scheduler. | `@email schedule 10:00` |
 | `@scout help` or `/help` | Displays this cheat sheet of all agent commands and options. | `@scout help` |
 
 ---
@@ -96,4 +100,51 @@ Run these directly in your PowerShell terminal to manage jobs and tracking:
 * **List All Outreach Tracker Status:**
   ```powershell
   node scripts/tracker.mjs list
+  ```
+
+---
+
+## 4. Batch Cold Emailing & Auto-Scheduling
+
+Automate cold email outreach for 100–200+ HR and recruiter contacts with zero daily manual effort:
+
+* **Initialize Campaign from Google Sheets or Excel:**
+  ```powershell
+  node scripts/cold-email-batch.mjs --init "https://docs.google.com/spreadsheets/d/1LLd0P7udbmqk1q7PY3oZSqPeGOW3XSMmgilVm83yWTk/edit?gid=0#gid=0"
+  ```
+  *(Or with a local file: `node scripts/cold-email-batch.mjs --init data/leads.xlsx`)*
+
+* **Check Campaign Progress:**
+  ```powershell
+  node scripts/cold-email-batch.mjs --status
+  ```
+
+* **Manually Send Today's Batch (e.g. 30 emails):**
+  ```powershell
+  node scripts/cold-email-batch.mjs --send --limit 30
+  ```
+
+* **Test Batch Send in Dry-Run Mode (No real emails sent):**
+  ```powershell
+  node scripts/cold-email-batch.mjs --send --limit 5 --dry-run
+  ```
+
+* **Send a Single Quick Email (Auto-attaches base resume):**
+  ```powershell
+  node scripts/cold-email-batch.mjs --single hr@blinkit.com
+  ```
+
+* **Register Windows Background Daily Morning Scheduler (Runs at 10:00 AM automatically):**
+  ```powershell
+  node scripts/schedule-cold-email.mjs register --time 10:00
+  ```
+
+* **Check Scheduled Windows Task Status:**
+  ```powershell
+  node scripts/schedule-cold-email.mjs status
+  ```
+
+* **Unregister / Cancel Scheduled Windows Task:**
+  ```powershell
+  node scripts/schedule-cold-email.mjs unregister
   ```

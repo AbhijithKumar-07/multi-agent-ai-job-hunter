@@ -9,6 +9,8 @@
     "node": ">=20.12"
   },
   "dependencies": {
-    "puppeteer": "^25.16.0"
+    "nodemailer": "^10.6.1",
+    "puppeteer": "^25.16.0",
+    "xlsx": "^0.18.5"
   }
 }

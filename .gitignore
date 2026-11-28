@@ -6,4 +6,7 @@ tracker.json
 .DS_Store
 *.log
 *.pdf
+!assets/AbhijithKumar_Resume.pdf
+!scripts/resume-template.pdf
 scripts/bin/
+data/*.json

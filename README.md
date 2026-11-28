@@ -36,14 +36,16 @@ flowchart LR
 
 ### 3. 📄 `@resume` (ATS Tailoring Specialist)
 * **Keyword Synthesis:** Analyzes `job.md` to identify top 8–12 technical hard skills and architecture patterns (e.g., React, TypeScript, GraphQL, Docker, Microservices).
-* **Overleaf LaTeX Aesthetic:** Uses Latin Modern / Computer Modern typography matching clean Overleaf academic resumes (Jake / Devansh layout).
+* **Native Overleaf LaTeX Engine:** Compiles authentic Overleaf LaTeX (`scripts/resume-template.tex`) directly using standalone XeTeX/Tectonic engine in ~1.8 seconds.
 * **Zero-Hallucination Invariant:** Re-orders, emphasizes, and weaves role-relevant keywords into real experience bullet points without inventing fake jobs, degrees, or metrics.
-* **Strict 1-Page Verification:** Compiles directly via Puppeteer (`scripts/make-pdf.mjs`) in under 2 seconds, auto-verifying single-page fit.
+* **Strict 1-Page Verification:** Auto-verifies single-page fit (`pages == 1`) with flate-decoded stream inspection, keeping critical sections (Hawk Aerospace, Position of Responsibility) protected.
 
 ### 4. ✉️ `@email` (Cold Outreach Specialist)
-* **Verified Delivery Only:** Only drafts emails for verified corporate inboxes with high confidence scores, or on-demand via `@email to: <email>`.
-* **Professional Structure:** Embeds the official Job ID in the subject line, summarizes relevant internship experience, and avoids awkward "10-minute chat" requests.
-* **1-Click Gmail Link:** Encodes subject, body, and recipient into a ready-to-send Gmail compose URL (`scripts/links.mjs`).
+* **Single On-Demand Cold Emails:** Supports `@email to: <email>` in main channels without extra parameters, auto-inferring company from the email domain and the recruiter's name.
+* **Automated Batch Cold Email Campaigns:** Ingests local spreadsheets (`.xlsx`, `.xls`, `.csv`) or public Google Sheets URLs with auto-column detection, skipping nulls, and sorting by company.
+* **Always Attaches Base Resume:** Automatically attaches the candidate's verified base PDF resume (`assets/AbhijithKumar_Resume.pdf`) compiled directly from the master LaTeX template.
+* **Multi-Day Background Automation:** Persistent queue in `data/campaign_manifest.json` with native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) to dispatch safe daily morning batches (25–35 emails/day) with 35–60s human-like jitter delays without opening Discord.
+* **Direct Gmail Auto-Send:** Authenticated via Gmail App Password using Nodemailer, with optional Discord Webhook progress alerts.
 
 ### 5. 💼 `@linkedin` (LinkedIn Outreach Specialist)
 * **Direct 1-Click Search Links:** Generates targeted LinkedIn search URLs without requiring scraping or LinkedIn API keys.
