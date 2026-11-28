@@ -1,0 +1,197 @@
+%---- Required Packages and Functions ----
+\documentclass[a4paper,10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+% NOTE: lmodern removed on purpose. The default Computer Modern (T1) is lighter
+% and sharper than Latin Modern in most PDF viewers (same look as Jake's/Devansh's template).
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{tabularx}
+\usepackage{titlesec}
+\usepackage{geometry}
+\usepackage{enumitem}
+% Link colour = standard pure blue (RGB 0,0,255), exactly the blue in Devansh's resume
+\usepackage[colorlinks=true, allcolors=blue,
+            pdftitle={Abhijith Kumar Yandrapu - Resume},
+            pdfauthor={Abhijith Kumar Yandrapu},
+            pdfsubject={Software Development Engineer Resume},
+            pdfkeywords={SDE, Full Stack, MERN, Node.js, React.js, Data Structures, Algorithms}]{hyperref}
+
+% ---- ATS: clean PDF text extraction ----
+\usepackage{iftex}
+\ifPDFTeX
+  \input{glyphtounicode}
+  \pdfgentounicode=1
+\fi
+
+\pagestyle{empty}
+
+% ---- Page: Devansh-style margins ----
+% Section titles/rules start at 1.25cm; every entry heading, description and bullet
+% starts at the SAME x-position (0.19in further in), so the whole content block is even.
+\geometry{left=1.25cm, right=1.75cm, top=0.9cm, bottom=0.9cm}
+
+\urlstyle{same}
+\setlength{\tabcolsep}{0pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+\tolerance=1000
+\raggedbottom
+\linespread{1.02}
+
+% ---- Section heading: plain regular-weight capitals (like Devansh's) + thin rule ----
+\titleformat{\section}{\scshape\raggedright\normalsize}{}{0em}{\MakeUppercase}[\vspace{-0.8pt}\titlerule]
+\titlespacing*{\section}{0pt}{5pt}{2.5pt}
+
+%-------------------------
+% Custom Commands
+\newcommand{\sep}{\unskip~\textbar~\ignorespaces}
+\newcommand{\dash}{\,--\,}
+
+% Education: institution (years) | location, degree | CGPA
+\newcommand{\resumeEducation}[4]{
+  \vspace{3pt}\item
+    \begin{tabular*}{\linewidth}[t]{@{}l@{\extracolsep{\fill}}r@{}}
+      \textbf{#1} & #2 \\
+      \small{#3} & \small{#4} \\
+    \end{tabular*}\par
+}
+
+% Experience: bold company - plain role ........ italic dates   (same as Devansh)
+\newcommand{\resumeExp}[3]{
+  \vspace{3pt}\item
+    \begin{tabular*}{\linewidth}[t]{@{}l@{\extracolsep{\fill}}r@{}}
+      \textbf{#1} - #2 & #3 \\
+    \end{tabular*}\par
+    \vspace{-1pt}
+}
+
+% Project: bold name ........ Live Demo / italic description (tech stack is the first bullet)
+\newcommand{\resumeProjectHeading}[3]{
+  \vspace{4pt}\item
+    \begin{tabular*}{\linewidth}[t]{@{}l@{\extracolsep{\fill}}r@{}}
+      \textbf{#1} & \href{#2}{Live Demo} \\
+    \end{tabular*}\par
+    \vspace{1.5pt}
+    {\itshape #3}\par
+    \vspace{0pt}
+}
+
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.19in, itemindent=0pt, labelsep=0pt, labelwidth=0pt, label={}, topsep=2pt, itemsep=0pt, parsep=0pt, partopsep=0pt]\small}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+
+% Bullets: the dot sits exactly at the left edge of the entry (same x as company/project name);
+% wrapped lines return to that same edge.
+\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=3.5pt, itemindent=0.8em, labelwidth=0.45em, labelsep=0.35em, align=left, rightmargin=0pt, itemsep=1pt, topsep=2pt, parsep=0pt, partopsep=0pt, label=$\bullet$]\small}
+\newcommand{\resumeItemListEnd}{\end{itemize}}
+\newcommand{\resumeTopItemListStart}{\vspace{4pt}\begin{itemize}[leftmargin=\dimexpr0.19in+3.5pt\relax, itemindent=0.8em, labelwidth=0.45em, labelsep=0.35em, align=left, rightmargin=0pt, itemsep=1pt, topsep=2pt, parsep=0pt, partopsep=0pt, label=$\bullet$]\small}
+
+%-------------------------------------------
+\newcommand{\name}{Abhijith Kumar Yandrapu}
+\newcommand{\phone}{+91 9182424170}
+\newcommand{\emaila}{abhiyandrapu1106@gmail.com}
+
+\begin{document}
+
+%----------HEADING-----------------
+\begin{center}
+    {\Huge \scshape \name} \\ \vspace{5pt}
+    \small
+    \href{tel:+919182424170}{\phone} \sep
+    \href{mailto:\emaila}{\emaila} \sep
+    \href{https://www.linkedin.com/in/abhijith-kumar-yandrapu-079899339/}{LinkedIn} \sep
+    \href{https://github.com/AbhijithKumar-07}{GitHub} \sep
+    \href{https://abhijithkumar-portfolio.onrender.com}{Portfolio}
+\end{center}
+\vspace{-10pt}
+
+%-----------EDUCATION-----------
+\section{Education}
+  \resumeSubHeadingListStart
+    \resumeEducation
+      {Indian Institute of Information Technology, Ranchi (2023\dash 2027)}{Ranchi, Jharkhand}
+      {Bachelor of Technology in Computer Science}{CGPA: 8.38/10}
+  \resumeSubHeadingListEnd
+
+%-----------WORK EXPERIENCE-----------------
+\section{Work Experience}
+\resumeSubHeadingListStart
+    \resumeExp
+      {Orion Eduverse}{Full Stack Developer Intern}{February 2026\dash March 2026}
+      \resumeItemListStart
+        \item Engineered an end-to-end \textbf{session management architecture} to facilitate seamless mentor-student interactions, driving a significant surge in \textbf{user engagement} and establishing the feature as a core asset for platform marketing campaigns.
+        \item Fortified platform authentication by migrating password hashing protocols from \textbf{bcrypt to Argon2id}, significantly enhancing resistance against \textbf{brute-force and GPU-based attacks}.
+        \item Automated the deployment lifecycle by establishing a robust \textbf{CI/CD pipeline} with \textbf{GitHub Actions and Docker}, ensuring reliable application releases and secure management of environment secrets.
+      \resumeItemListEnd
+
+    \resumeExp
+      {Hawk Aerospace}{Software Development Intern}{September 2025\dash December 2025}
+      \resumeItemListStart
+        \item Architected a centralized \textbf{Web Admin Dashboard} consolidating \textbf{real-time data streams} across \textbf{5 operational modules}, enabling unified oversight of users, bookings, and revenue reporting.
+        \item Spearheaded frontend development for the corporate landing page, building \textbf{state-driven, interactive components} that showcase product capabilities and elevate the UI/UX.
+        \item Developed an event-driven \textbf{Node.js middleware} to automate \textbf{real-time data synchronization} between \textbf{Firebase and MongoDB}, delivering a consolidated, continuously synchronized data layer that powers the Admin platform's \textbf{analytics engine} with accurate, up-to-date data.
+      \resumeItemListEnd
+\resumeSubHeadingListEnd
+
+%-----------PROJECTS-----------------
+\section{Projects}
+\resumeSubHeadingListStart
+
+    \resumeProjectHeading
+      {Food Delivery Platform}
+      {https://food-delivery-frontend-7lf2.onrender.com}
+      {End-to-end food delivery ecosystem with a customer storefront and admin portal.}
+      \resumeItemListStart
+        \item \textbf{Tech:} MongoDB, Express.js, React.js, Node.js (MERN), JWT, Stripe API, Multer
+        \item Engineered a centralized \textbf{administrative portal} to orchestrate restaurant inventory, process multipart file uploads via \textbf{Multer}, and monitor end-to-end order lifecycles.
+        \item Integrated the \textbf{Stripe API} payment gateway for secure online checkout and transaction handling, successfully processing \textbf{100+ test transactions} with a \textbf{99\% success rate} across the end-to-end payment flow.
+        \item Designed a stateless, \textbf{JWT-driven authentication} architecture with \textbf{Role-Based Access Control (RBAC)} to secure internal REST APIs and prevent unauthorized data mutations.
+      \resumeItemListEnd
+
+    \resumeProjectHeading
+      {Code Sync}
+      {https://code-sync-frontend-7a09.onrender.com}
+      {Real-time collaborative coding platform for synchronized pair programming and remote technical assessments.}
+      \resumeItemListStart
+        \item \textbf{Tech:} React.js, Node.js, Express.js, Socket.io, Yjs (CRDTs)
+        \item Enabled \textbf{real-time collaborative code synchronization} for \textbf{10+ concurrent users} via \textbf{Socket.io and Yjs (CRDTs)}, maintaining synchronization latency \textbf{below 100ms}.
+        \item Built secure \textbf{room-based collaboration} with live presence tracking and reconnect recovery.
+        \item Implemented \textbf{CRDT-based concurrent editing} with deterministic merge resolution, eliminating overwrite conflicts and reducing setup time by \textbf{40\%}.
+      \resumeItemListEnd
+
+\resumeSubHeadingListEnd
+
+%-----------SKILLS-----------------
+\section{Skills}
+\vspace{1pt}\begin{itemize}[leftmargin=0.19in, itemindent=0pt, labelsep=0pt, labelwidth=0pt, label={}, topsep=2pt, itemsep=0pt, parsep=0pt, partopsep=0pt]
+\item
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\linewidth}{@{}>{\bfseries}p{4.0cm}@{}X@{}}
+    Languages:            & C, C++, JavaScript, TypeScript, Python, Java \\[3pt]
+    Frameworks/Libraries: & Next.js, React.js, Node.js, Express.js, React Native, Socket.io, Tailwind CSS, Redux Toolkit, RTK Query, Zustand, Framer Motion, JSON Web Token (JWT), Stripe, REST APIs \\[3pt]
+    Cloud/Databases:      & Firebase, MongoDB, Mongoose (ODM) \\[3pt]
+    Developer Tools:      & Git, GitHub, Docker, Embedded JavaScript (EJS), VS Code, Postman, Jira, npm, WebSocket \\[3pt]
+    Coursework:           & Data Structures and Algorithms, Database Management Systems, Computer Networks, Operating Systems, Object Oriented Programming (OOPs) \\
+\end{tabularx}
+\end{itemize}
+
+%-----------ACHIEVEMENTS-----------------
+\section{Achievements \& Coding Profile}
+\resumeTopItemListStart
+    \item \textbf{Coding Profiles:} \href{https://leetcode.com/u/AbhijithKumarDev/}{LeetCode} \sep \href{https://codeforces.com/profile/AbhijithKumar07}{Codeforces} \sep \href{https://www.codechef.com/users/abhijith_07}{CodeChef}
+    \item Secured \textbf{Global Rank 103} (Round 1091) and \textbf{Rank 260} (Round 1087) on \textbf{Codeforces} (\textbf{Max Rating: 1495}).
+    \item Secured \textbf{Global Ranks 408, 508, and 786} in weekly contests out of \textbf{30,000+ participants} on \textbf{LeetCode} (\textbf{Top 3\%}).
+    \item Attained a \textbf{3-Star rating (Max: 1749)} on \textbf{CodeChef}, securing \textbf{Global Ranks 23, 101, and 551} in Starters contests.
+    \item Actively solved \textbf{300+ algorithmic problems} and participated in \textbf{50+ coding contests}.
+    \item Recognized as a \textbf{\href{https://greatstack.dev/stars}{GreatStack Stars Member}} for impactful MERN implementation.
+\resumeItemListEnd
+
+%-----------POSITION OF RESPONSIBILITY-----------------
+\section{Position of Responsibility}
+\resumeTopItemListStart
+    \item \textbf{Developer Community Manager} - Led and mentored a \textbf{50+ member} web development cohort by organizing \textbf{technical workshops}, facilitating \textbf{peer code reviews}, and driving structured \textbf{upskilling initiatives} to strengthen technical proficiency and foster continuous learning.
+\resumeItemListEnd
+
+\end{document}
