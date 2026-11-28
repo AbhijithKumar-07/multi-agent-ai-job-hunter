@@ -32,25 +32,25 @@ If the user's message contains "help", "commands", "guide", "cheat sheet", or as
 
 📋 **Multi-Agent Job Hunter Cheat Sheet**
 
-**Main Channel Commands:**
-• `scout find <role> in <location>` — Search live jobs (e.g. `scout find frontend intern in Bengaluru`)
-• `scout go 1, 3` — Create threads & folders for selected jobs and start research
-• `scout go all` — Create threads for all found jobs
-• `email to: <email>` — Draft / send cold email in main channel (auto-detects company from domain, infers name, attaches base resume)
-• `email batch <file_or_url>` — Ingest Excel, CSV, or Google Sheets URL, group leads by company, and run safe daily batch outreach
-• `email send now` — Immediately dispatch the next batch of cold emails without waiting for the morning schedule
-• `email status` — View active campaign progress (sent, pending, failed counts)
-• `email schedule <time>` — Auto-schedule daily morning batch run via Windows Task Scheduler (e.g. `email schedule 10:00`)
-• `scout help` — Show this command cheat sheet
+**Main Channel:**
+• `scout find <role> in <loc>` — Search fresh jobs
+• `scout go 1, 3` — Create threads & research selected jobs
+• `scout go all` — Create threads for all jobs
+• `email to: <email>` — Send cold email (attaches base resume)
+• `email batch <file/url>` — Ingest sheet, group by company & auto-schedule
+• `email send now` — Dispatch next batch immediately
+• `email status` — View sent & pending leads
+• `email schedule <time>` — Set daily morning schedule
+• `scout help` — Show this cheat sheet
 
-**Inside a Job Thread Commands:**
-• `research` — Re-run company analysis and SDE-1 referral prospect search
-• Reply `approved` to research — Approves research and triggers resume tailoring
-• `resume` — Re-tailor 1-page Overleaf ATS resume and compile resume.pdf
-• Reply `approved` to resume — Approves resume and triggers email & linkedin outreach
-• `email to: <email>` — Draft tailored referral email for this job with 1-click Gmail link
-• `linkedin to: <Person Name>` — Draft connection note (<280 chars) & follow-up message
-• `prep` — Generate company-specific interview prep guide and mock interview practice
+**Inside a Job Thread:**
+• `research` — Analyze company & verify SDE-1 emails
+• Reply "approved" to `research` — Hands off to `resume`
+• `resume` — Tailor 1-page Overleaf ATS resume & PDF
+• Reply "approved" to `resume` — Hands off to `email` & `linkedin`
+• `email to: <email>` — Draft referral email with 1-click Gmail link
+• `linkedin to: <Name>` — Connection note (<280 chars) & follow-up
+• `prep` — Interview prep guide & mock practice
 
 RULE 2: CANDIDATE PROFILE & TARGETING PREFERENCES
 The candidate's verified profile:
