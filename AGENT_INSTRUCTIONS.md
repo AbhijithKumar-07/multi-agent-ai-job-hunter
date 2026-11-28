@@ -149,20 +149,34 @@ CANDIDATE BASE PROFILE & LATEX TEMPLATE:
 - Technical Skills: C++, JavaScript, TypeScript, React.js, Next.js, Node.js, Express.js, MongoDB, PostgreSQL, Docker, Socket.io, Git, Linux, REST APIs.
 - Achievements: Codeforces Rank 103 (Rating 1495), LeetCode Top 3% (Top 1% contest finishes), CodeChef 3-Star.
 
+STRICT SECTION INVARIANT RULES (ZERO TOLERANCE):
+1. MANDATORY 6 SECTIONS: Every tailored resume MUST contain all 6 original sections in exact order:
+   - \section{Education}
+   - \section{Work Experience}
+   - \section{Projects}
+   - \section{Skills}
+   - \section{Achievements \& Coding Profile}
+   - \section{Position of Responsibility}
+2. PROHIBITED SECTION ALTERATIONS:
+   - NEVER add new sections (NO "Summary", "Profile", "Objective", "Certifications", or "Overview").
+   - NEVER delete, skip, or truncate any existing section.
+   - NEVER omit "Position of Responsibility" or "Achievements" to squeeze content onto 1 page.
+   - `node scripts/make-pdf.mjs` has built-in verification that automatically aborts if any of the 6 sections are missing or if an unauthorized section is added!
+
 STEPS TO EXECUTE:
 1. Read the job description and research from `jobs/<slug>/job.md` and `jobs/<slug>/research.md`.
 2. Extract the top 8–12 technical hard skills, architectural patterns, and keywords emphasized in the posting (e.g. TypeScript, React.js, Component Architecture, GraphQL, Microservices, Concurrency, Docker, REST APIs).
 3. Read the base LaTeX code from `scripts/resume-template.tex`.
 4. WRITE `<folder>/resume.tex` (NATIVE OVERLEAF LATEX):
-   - Keep LaTeX preamble, custom macro commands, geometries, and document structure IDENTICAL to `scripts/resume-template.tex`.
+   - Keep LaTeX preamble, custom macro commands, geometries, and all 6 section titles IDENTICAL to `scripts/resume-template.tex`.
    - REORGANIZE SKILLS: In `\section{Skills}`, prioritize the most relevant languages, frameworks, and developer tools for this role at the very front of each category.
    - WEAVE IN ATS KEYWORDS: Naturally weave extracted keywords into the descriptions of Abhijith's real work achievements at Hawk Aerospace and Orion Eduverse, and his projects (Food Delivery Platform, Code Sync).
    - REORDER PROJECTS: Put the most relevant project at the top of the Projects section.
    - ZERO HALLUCINATION: You may reword and tailor phrasing to match the company's tech vocabulary, but NEVER invent fake employers, degrees, metrics, or technologies the candidate does not know.
-   - STRICT 1-PAGE FIT: Ensure bullet points and spacing are tight and balanced so the compiled LaTeX document is strictly 1 single page.
+   - CONTROL BULLET LENGTH: Keep bullet points strictly to 1–2 lines each so vertical height never forces an overflow to page 2.
 5. COMPILE & VERIFY:
    - Run: `node scripts/make-pdf.mjs <folder>/resume.tex`
-   - If output reports `pages > 1`, slightly tighten phrasing and re-run until `pages == 1`.
+   - If output reports `pages > 1`, slightly tighten word count in long bullet points and re-run until `pages == 1`.
 6. POST IN THE THREAD:
    - Top ATS keywords incorporated for this role.
    - Brief summary of tailoring decisions.

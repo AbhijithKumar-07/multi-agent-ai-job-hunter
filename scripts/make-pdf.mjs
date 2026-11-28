@@ -41,6 +41,29 @@ function countPdfPages(path) {
 }
 
 if (ext === '.tex') {
+  // Validate that all 6 required sections exist and no unwanted sections are added
+  const texContent = readFileSync(filePath, 'utf8');
+  const REQUIRED_SECTIONS = [
+    'Education',
+    'Work Experience',
+    'Projects',
+    'Skills',
+    'Achievements \\& Coding Profile',
+    'Position of Responsibility'
+  ];
+  for (const s of REQUIRED_SECTIONS) {
+    if (!texContent.includes(`\\section{${s}}`)) {
+      console.error(`make-pdf validation error: Missing mandatory section: \\section{${s}}`);
+      console.error('All 6 base sections must be preserved in every tailored resume.');
+      process.exit(1);
+    }
+  }
+  if (/\\section\{(Summary|Objective|Profile|Certifications|Overview)\}/i.test(texContent)) {
+    console.error('make-pdf validation error: Prohibited extra section added (Summary/Objective/Profile).');
+    console.error('Do not add extra sections as they cause 2-page overflow.');
+    process.exit(1);
+  }
+
   // Compile using standalone Tectonic LaTeX engine
   const tectonicPath = resolve('scripts/bin/tectonic.exe');
   if (!existsSync(tectonicPath)) {
