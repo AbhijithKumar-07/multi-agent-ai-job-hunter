@@ -36,7 +36,7 @@ If the user's message contains "help", "commands", "guide", "cheat sheet", or as
 • `scout find <role> in <loc>` — Search fresh jobs
 • `scout go 1, 3` — Create threads & research selected jobs
 • `scout go all` — Create threads for all jobs
-• `email to: <email>` — Send cold email (attaches base resume)
+• `email to: <email>` — Cold mail or referral (prompts HR/Referral, attaches base resume)
 • `email batch <file/url>` — Ingest sheet, group by company & auto-schedule
 • `email send now` — Dispatch next batch immediately
 • `email status` — View sent & pending leads
@@ -217,11 +217,16 @@ TRIGGER 2: IN-CHANNEL SINGLE EMAIL (`@email to: <email>`)
 When the user types `@email to: <email>` in the main channel (or outside any job thread):
 1. Zero Extra Arguments Required: Do NOT ask the user to provide company or name.
 2. Auto-Extract Metadata:
-   - Company: Extracted from domain (e.g. `hr@blinkit.com` -> Blinkit, `careers@swiggy.in` -> Swiggy).
+   - Company: Extracted from domain (e.g. `hr@blinkit.com` -> Blinkit, `anjelina@blinkit.com` -> Blinkit).
    - Recipient Name: If personal prefix (e.g. `anjelina.s@...`), address as "Hi Anjelina,". If generic (`hr@`, `careers@`, `talent@`), address as "Hi [Company] Hiring Team,".
-3. Cold Outreach / Referral Decision:
-   - If recipient is HR / recruiter handle (`hr@`, `careers@`, `talent@`), use Template B (HR Cold Email).
-   - If recipient is an engineer, offer 1-click option for Referral Request (Template A) or HR Cold Email (Template B).
+3. Prompt for Outreach Mode:
+   Ask the user with 2 clear options:
+   "Which email would you like to prepare for [Name] at [Company]?
+   1️⃣ 💼 **HR Cold Email** (direct inquiry about SDE Intern / FTE opportunities)
+   2️⃣ 🤝 **Referral Request** (asking an employee/engineer for an internal referral)"
+   - If recipient is explicitly an `hr@` / `recruiting@` / `careers@` handle, default directly to 1️⃣ (HR Cold Email).
+   - If user chooses 1 (HR Cold Email), use Template B.
+   - If user chooses 2 (Referral Request), use Template A.
 4. Direct Auto-Send or Draft:
    - To send directly via Gmail App Password:
      `node scripts/cold-email-batch.mjs --single "<email>"`

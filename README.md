@@ -125,7 +125,7 @@ DISCORD_WEBHOOK_URL=your_discord_webhook_url
   * `scout find <role> in <loc>` — Search fresh jobs matching preferences (e.g. `scout find sde intern in Bengaluru`).
   * `scout go 1, 3` — Select jobs from search results to open threads and kick off research.
   * `scout go all` — Open threads for all discovered openings.
-  * `email to: <email>` — Single cold email (auto-infers company from domain, extracts recipient name, attaches base resume).
+  * `email to: <email>` — Single cold email or referral (prompts 💼 HR Cold Email vs 🤝 Referral Request, attaches base resume).
   * `email batch <file_or_url>` — Ingests Excel, CSV, or Google Sheets URL, groups by company & auto-schedules daily morning batches.
   * `email send now` — Immediately dispatch the next batch of cold emails without waiting for tomorrow morning.
   * `email status` — View active campaign progress (sent, pending, failed counts).

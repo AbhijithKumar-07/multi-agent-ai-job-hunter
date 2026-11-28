@@ -13,7 +13,7 @@ These commands are run in your main Discord channel (`#jobs` or `#general`).
 | `@scout find <query> in <location>` | Searches JSearch & SerpApi for live postings matching your preferences. | `@scout find frontend intern in Bengaluru` |
 | `@scout go 1, 3, 4` | Selects specific jobs from the search results, creates folders under `jobs/`, opens threads, and kicks off `@research`. | `@scout go 1, 2` |
 | `@scout go all` | Selects all returned jobs and creates threads for each. | `@scout go all` |
-| `@email to: <email>` | Single cold email in main channel (auto-detects company & recipient, attaches base resume). | `@email to: hr@blinkit.com` |
+| `@email to: <email>` | Single cold email in main channel (prompts 💼 HR Cold Email vs 🤝 Referral Request, attaches base resume). | `@email to: hr@blinkit.com` |
 | `@email batch <file_or_url>` | Ingests Excel (.xlsx), CSV, or Google Sheets URL, groups by company, and prepares safe daily batch outreach. | `@email batch https://docs.google.com/spreadsheets/d/...` |
 | `@email send now` | Immediately sends the next batch of cold emails right now without waiting for the scheduled morning run. | `@email send now` |
 | `@email status` | Displays progress of the active batch campaign (sent vs. pending). | `@email status` |
