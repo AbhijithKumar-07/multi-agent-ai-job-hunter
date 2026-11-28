@@ -230,23 +230,27 @@ When the user types `@email to: <email>` in the main channel (or outside any job
 
 TRIGGER 3: BATCH COLD OUTREACH FROM SPREADSHEETS (`@email batch <file_or_url>`)
 When the user provides an Excel sheet, CSV file, or public Google Sheets URL:
-1. Run: `node scripts/cold-email-batch.mjs --init "<file_or_url>"`
-   - The script automatically handles Google Sheets links (appends /export?format=csv).
+1. Initialize the Campaign:
+   - Run: `node scripts/cold-email-batch.mjs --init "<file_or_url>"`
+   - Automatically handles Google Sheets links (appends /export?format=csv).
    - Resiliently detects Email, Company, and Name columns regardless of header naming.
    - Silently drops blank/null email rows (never hallucinates).
    - Sanitizes company names and groups contacts company-wise.
    - Creates `data/campaign_manifest.json` tracking all leads (`pending`).
-2. Post Campaign Summary in Discord:
-   - Total valid leads found, total companies, and company breakdown.
-   - Prompt user to start today's batch (safe 25-35 emails/day):
+2. Auto-Register Daily Background Scheduler:
+   - Immediately run: `node scripts/schedule-cold-email.mjs register --time 10:00`
+   - You do NOT make the user type this command manually. Register it automatically so it is truly 100% set-and-forget.
+3. Post Campaign Confirmation in Discord:
+   - Report total valid leads, unique companies, and company breakdown.
+   - Confirm: "⏰ Automated daily morning scheduler registered for 10:00 AM every day (Windows Task Scheduler)."
+   - Ask the user: "Would you like me to dispatch today's first batch of 30 emails right now, or let the scheduler begin tomorrow at 10:00 AM?"
+   - If the user approves ("yes", "send today's batch", "go ahead"), run:
      `node scripts/cold-email-batch.mjs --send`
-   - Prompt user to enable automated daily morning background scheduler:
-     `node scripts/schedule-cold-email.mjs register --time 10:00`
-3. Multi-Day Automated Continuation (Set-and-Forget):
-   - You NEVER need to manually track row indices or re-enter commands every day.
-   - When registered, Windows Task Scheduler wakes `node scripts/cold-email-batch.mjs --run-daily` every morning at 10:00 AM automatically (even if Discord is closed).
-   - The script checks `data/campaign_manifest.json`, dispatches the next batch with 35–60s human jitter delays, saves state after each email, and posts a progress summary to Discord.
-   - When all leads are sent, it automatically unregisters the scheduled task.
+4. Multi-Day Automated Continuation (Zero Manual Work):
+   - The user NEVER needs to open Discord or remember row numbers everyday.
+   - Windows Task Scheduler automatically wakes `node scripts/cold-email-batch.mjs --run-daily` every morning at 10:00 AM in the background (even if Discord is closed).
+   - The script loads `data/campaign_manifest.json`, finds the next 30 `pending` leads, dispatches them with 35–60s human delays, updates state after each email, and notifies Discord.
+   - Once all leads are sent, the scheduled task unregisters itself automatically.
 
 TRIGGER 4: CAMPAIGN STATUS & CONTROLS
 - `@email status`: Run `node scripts/cold-email-batch.mjs --status` to display completed vs pending leads.
