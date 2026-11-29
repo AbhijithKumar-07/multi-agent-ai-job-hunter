@@ -693,46 +693,46 @@ export function getLocalDateString(d = new Date()) {
 }
 
 // -------------------------------------------------------------
-// Daily Analytics Formatter
+// Daily Analytics Formatter (Clean Executive Summary)
 // -------------------------------------------------------------
 export function formatDailyAnalytics(manifest, targetDateStr = null) {
   const dateStr = targetDateStr || getLocalDateString();
+  const dailyLimit = manifest.dailyLimit || 30;
 
   // Filter leads touched on this date in local time
   const sentToday = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === dateStr);
-  const invalidToday = manifest.leads.filter(l => (l.status === 'invalid' || l.status === 'bounced') && ((l.sentAt && getLocalDateString(l.sentAt) === dateStr) || (l.updatedAt && getLocalDateString(l.updatedAt) === dateStr)));
+  const invalidTotal = manifest.leads.filter(l => l.status === 'invalid' || l.status === 'bounced').length;
 
   // Overall totals
   const totalSent = manifest.leads.filter(l => l.status === 'sent').length;
-  const totalInvalid = manifest.leads.filter(l => l.status === 'invalid' || l.status === 'bounced').length;
   const totalPending = manifest.leads.filter(l => l.status === 'pending').length;
-  const totalProcessed = totalSent + totalInvalid;
+  const totalProcessed = totalSent + invalidTotal;
   const progressPercent = ((totalProcessed / manifest.leads.length) * 100).toFixed(1);
 
+  // Clean visual progress bar (10 blocks)
+  const filledBlocks = Math.min(10, Math.max(0, Math.round(Number(progressPercent) / 10)));
+  const progressBar = '█'.repeat(filledBlocks) + '░'.repeat(10 - filledBlocks);
+
   const companiesToday = [...new Set(sentToday.map(l => l.company))];
+  const remainingToday = Math.max(0, dailyLimit - sentToday.length);
+  const todayBatchStatus = sentToday.length >= dailyLimit
+    ? `✅ Completed (${sentToday.length}/${dailyLimit} sent)`
+    : `⏳ In-Progress (${sentToday.length}/${dailyLimit} sent — ${remainingToday} remaining)`;
 
-  let msg = `📊 **Daily Cold Email Analytics — ${dateStr}**\n`;
+  let msg = `📊 **Daily Cold Email Summary — ${dateStr}**\n`;
   msg += `───────────────────────────────────────\n`;
-  msg += `✅ **Delivered Successfully Today:** ${sentToday.length} emails\n`;
-  msg += `❌ **Invalid / Bounced Detected:** ${invalidToday.length} emails\n`;
-
-  if (invalidToday.length > 0) {
-    msg += `   **Bounced/Skipped List:**\n`;
-    invalidToday.forEach(l => {
-      msg += `   • \`${l.email}\` (${l.company}) — ${l.error || 'Address rejected'}\n`;
-    });
-  }
-
+  msg += `🎯 **Today's Batch:** ${todayBatchStatus}\n`;
+  msg += `🏢 **Companies Reached Today:** ${companiesToday.length > 0 ? companiesToday.join(', ') : 'None yet'}\n`;
+  msg += `🛡️ **Dead Mailboxes Filtered:** ${invalidTotal} addresses permanently skipped\n`;
   msg += `───────────────────────────────────────\n`;
-  msg += `📈 **Campaign Overall:** ${totalProcessed} / ${manifest.leads.length} completed (${progressPercent}%)\n`;
-  msg += `• Sent: ${totalSent} | Invalid: ${totalInvalid} | Pending: ${totalPending}\n`;
-  if (companiesToday.length > 0) {
-    msg += `🏢 **Companies Reached Today:** ${companiesToday.slice(0, 8).join(', ')}${companiesToday.length > 8 ? '...' : ''}\n`;
-  }
+  msg += `📈 **Overall Campaign:** [${progressBar}] ${progressPercent}%\n`;
+  msg += `• Sent: **${totalSent}** | Pending: **${totalPending}** | Total Leads: **${manifest.leads.length}**\n`;
+  msg += `───────────────────────────────────────\n`;
   msg += totalPending > 0
-    ? `⏰ **Next Batch:** Tomorrow at 10:00 AM (or run \`@email send now\`)\n`
-    : `🎉 **Campaign 100% Finished!** All leads in sheet processed.\n`;
-  msg += `───────────────────────────────────────`;
+    ? (sentToday.length >= dailyLimit
+        ? `⏰ **Next Scheduled Batch:** Tomorrow at 10:00 AM\n`
+        : `💡 **Next Step:** To send today's remaining ${remainingToday} emails, type \`@email send now\``)
+    : `🎉 **Campaign Complete!** All leads processed.`;
 
   return msg;
 }
