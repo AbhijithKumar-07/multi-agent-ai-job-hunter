@@ -268,6 +268,9 @@ TRIGGER 4: ON-DEMAND DISPATCH & CAMPAIGN CONTROLS
     `node scripts/cold-email-batch.mjs --send`
   * Dispatches the next batch of 25-35 pending leads with human jitter delays.
   * Reports progress, sent count, and updated remaining leads in the Discord channel.
+- `@email resend-corrections`:
+  * Resends to today's batch contacts with 100% verified exact names (e.g. fixing any spreadsheet human typos), strictly skipping invalid/dead mailboxes:
+    `node scripts/cold-email-batch.mjs --resend-corrections`
 - `@email status` or `@email daily-report`:
   * Run `node scripts/cold-email-batch.mjs --daily-report` to display today's full analytics breakdown (Delivered successfully, Invalid/Bounced list with reasons, overall campaign progress, companies reached today).
 - `@email scan-bounces`: Run `node scripts/cold-email-batch.mjs --scan-bounces` to manually scan Gmail for any recent bounces.

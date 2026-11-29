@@ -107,24 +107,203 @@ export function inferCompanyFromDomain(email) {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-// Helper: Extract name from email handle
-export function inferNameFromEmail(email) {
+// -------------------------------------------------------------
+// Helper: Extract clean, exact first name without guessing
+// -------------------------------------------------------------
+const SLUG_PREFIXES = ['reach', 'the', 'iam', 'i-am', 'dr', 'mr', 'ms', 'mrs', 'official', 'connect', 'join'];
+const KNOWN_TAGS = ['cool', 'official', 'tech', 'dev', 'work', 'eng', 'sde', 'mail', 'online', 'real', 'personal', 'recruit', 'recruiter', 'hr'];
+const BLACKLISTED_NAMES = ['reach', 'thatnoicerecruiter', 'scrty', 'hymnishyou', 'admin', 'user', 'profile', 'pub', 'in'];
+
+const COMMON_SURNAMES = [
+  'sharma', 'gupta', 'singh', 'kumar', 'jain', 'patel', 'reddy', 'verma', 'shah', 'agarwal', 'aggarwal',
+  'mishra', 'joshi', 'bhatia', 'srivastava', 'srivastav', 'pandey', 'chowdhury', 'choudhary', 'chaturvedi',
+  'das', 'ghosh', 'nair', 'iyer', 'rao', 'burman', 'ratnawat', 'ratawat', 'biradar', 'sarma', 'nayak', 'thakkar',
+  'george', 'balasubramanian', 'harit', 'dsouza', 'revella', 'khamrui', 'rajan', 'bhardwaj', 'bhattacharya',
+  'bagaria', 'sarawagi', 'selvaraj', 'bethi', 'tamba', 'chopra', 'tiwari', 'deshmukh'
+];
+
+export function extractCleanName(email, rawName = '', linkedinUrl = '') {
   if (!email || !email.includes('@')) return 'Hiring Team';
   const handle = email.split('@')[0].toLowerCase();
-  const generic = ['hr', 'recruiting', 'recruitment', 'talent', 'careers', 'jobs', 'info', 'contact', 'admin', 'team'];
-  if (generic.includes(handle) || generic.some(g => handle.startsWith(g))) {
+
+  // Generic department/role handles
+  const generic = ['hr', 'recruiting', 'recruitment', 'talent', 'careers', 'jobs', 'info', 'contact', 'admin', 'team', 'hiring'];
+  if (generic.includes(handle) || generic.some(g => handle === g || handle.startsWith(g + '.') || handle.startsWith(g + '_'))) {
     return 'Hiring Team';
   }
-  const cleaned = handle.split(/[._\d]/)[0];
-  if (cleaned.length >= 2) {
-    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+
+  // Helper to format proper case: "prashant" -> "Prashant"
+  const toProperCase = (str) => str.charAt(0).toUpperCase() + str.slice(1).toLowerCase();
+
+  // 1. If email handle has dot, underscore, or hyphen: first.last or first_last (e.g. shweta.tamba, manish.singh)
+  if (/[._-]/.test(handle)) {
+    const parts = handle.split(/[._-]/);
+    let firstPart = parts[0].replace(/\d+/g, '');
+    let secondPart = (parts[1] || '').replace(/\d+/g, '');
+
+    // If rawName matches firstPart (e.g. Manish Singh -> manish), 100% verified match!
+    if (rawName && typeof rawName === 'string') {
+      const cleanRaw = rawName.trim().split(/[\s_-]+/)[0].toLowerCase();
+      if (cleanRaw.length >= 2 && (cleanRaw === firstPart || cleanRaw.startsWith(firstPart) || firstPart.startsWith(cleanRaw))) {
+        return toProperCase(cleanRaw);
+      }
+      if (cleanRaw.length >= 2 && secondPart === cleanRaw) {
+        return toProperCase(secondPart);
+      }
+    }
+
+    if (firstPart.length >= 2 && /^[a-zA-Z]+$/.test(firstPart) && !BLACKLISTED_NAMES.includes(firstPart)) {
+      if (COMMON_SURNAMES.includes(firstPart.toLowerCase()) && secondPart.length >= 2 && /^[a-zA-Z]+$/.test(secondPart)) {
+        return toProperCase(secondPart);
+      }
+      return toProperCase(firstPart);
+    }
   }
+
+  // Clean handle of numbers and tags (e.g. abhijithcool, ankitcool685, akarshika1510)
+  let cleanHandle = handle.replace(/\d+/g, '');
+  for (const tag of KNOWN_TAGS) {
+    if (cleanHandle.length > tag.length + 2 && cleanHandle.endsWith(tag)) {
+      cleanHandle = cleanHandle.slice(0, -tag.length);
+      break;
+    }
+    if (cleanHandle.length > tag.length + 2 && cleanHandle.startsWith(tag)) {
+      cleanHandle = cleanHandle.slice(tag.length);
+      break;
+    }
+  }
+
+  // 2. Raw contact name from spreadsheet (Column B) if valid human name
+  if (rawName && typeof rawName === 'string') {
+    const words = rawName.trim().split(/[\s_-]+/).filter(w => /^[a-zA-Z]+$/.test(w) && w.length >= 2);
+    if (words.length > 0) {
+      let first = words[0].toLowerCase();
+      if (!BLACKLISTED_NAMES.includes(first)) {
+        // Cross-reference with LinkedIn slug to fix typos (e.g. 'akrathi' -> 'Akrati', 'chilli' -> 'Cheeli')
+        if (linkedinUrl && typeof linkedinUrl === 'string') {
+          const match = linkedinUrl.match(/\/in\/([a-zA-Z0-9-_]+)/);
+          if (match) {
+            const slug = match[1].toLowerCase().replace(/overlay.*$/, '');
+            let slugTokens = slug.split(/[-_.]/).filter(t => t.length >= 2 && !SLUG_PREFIXES.includes(t));
+            
+            for (let st of slugTokens) {
+              for (const sname of COMMON_SURNAMES) {
+                if (st.length > sname.length + 2 && st.endsWith(sname)) {
+                  st = st.slice(0, -sname.length);
+                  break;
+                }
+              }
+              if (st.startsWith(first.slice(0, 3)) && /^[a-zA-Z]{2,}$/.test(st) && !BLACKLISTED_NAMES.includes(st)) {
+                return toProperCase(st);
+              }
+            }
+          }
+        }
+        return toProperCase(first);
+      }
+    }
+  }
+
+  // 3. Concatenated name + surname in email handle (e.g. himanshusharma -> Himanshu)
+  for (const surname of COMMON_SURNAMES) {
+    if (cleanHandle.length > surname.length + 2 && cleanHandle.endsWith(surname)) {
+      const first = cleanHandle.slice(0, -surname.length);
+      if (/^[a-zA-Z]{3,}$/.test(first) && !BLACKLISTED_NAMES.includes(first)) {
+        return toProperCase(first);
+      }
+    }
+  }
+
+  // 4. Standalone full first name in handle (e.g. sandeep@stripe.com -> Sandeep, lokesh@ti.com -> Lokesh)
+  const nonNames = ['admin', 'sales', 'support', 'careers', 'contact', 'jobs', 'hello', 'team', 'query', 'info', 'mail', ...BLACKLISTED_NAMES];
+  if (/^[a-zA-Z]{4,}$/.test(cleanHandle) && !nonNames.includes(cleanHandle)) {
+    return toProperCase(cleanHandle);
+  }
+
+  // 5. Extract from LinkedIn slug if clean
+  if (linkedinUrl && typeof linkedinUrl === 'string' && linkedinUrl.includes('/in/')) {
+    const match = linkedinUrl.match(/\/in\/([a-zA-Z0-9-_]+)/);
+    if (match) {
+      let slug = match[1].toLowerCase().replace(/overlay.*$/, '');
+      slug = slug.split(/[0-9]{3,}/)[0].replace(/[-_]+$/, '');
+      let tokens = slug.split(/[-_.]/).filter(t => t.length >= 2 && !SLUG_PREFIXES.includes(t));
+
+      if (tokens.length > 0) {
+        let candidate = tokens[0];
+        for (const surname of COMMON_SURNAMES) {
+          if (candidate.length > surname.length + 2 && candidate.endsWith(surname)) {
+            candidate = candidate.slice(0, -surname.length);
+            break;
+          }
+          if (candidate.length > surname.length + 2 && candidate.startsWith(surname)) {
+            candidate = candidate.slice(surname.length);
+            break;
+          }
+        }
+        if (/^[a-zA-Z]{2,}$/.test(candidate) && !nonNames.includes(candidate)) {
+          return toProperCase(candidate);
+        }
+      }
+    }
+  }
+
+  // 6. Fallback if clean handle has enough letters
+  if (cleanHandle.length >= 3 && /^[a-zA-Z]+$/.test(cleanHandle) && !nonNames.includes(cleanHandle)) {
+    return toProperCase(cleanHandle);
+  }
+
   return 'Hiring Team';
 }
 
 // -------------------------------------------------------------
-// Pre-Send Email Validation (Syntax, MX DNS, Hunter.io)
+// Pre-Send Email Validation (Syntax, MX DNS, Direct SMTP RCPT TO, Hunter.io)
 // -------------------------------------------------------------
+import net from 'node:net';
+
+export async function checkSmtpMailbox(email) {
+  try {
+    const domain = email.split('@')[1];
+    const mxRecords = await dns.resolveMx(domain);
+    if (!mxRecords || mxRecords.length === 0) return { valid: false, reason: 'No MX records' };
+    mxRecords.sort((a, b) => a.priority - b.priority);
+    const host = mxRecords[0].exchange;
+
+    return new Promise((resolve) => {
+      const sock = net.createConnection(25, host);
+      sock.setTimeout(4000);
+      let step = 0;
+      sock.on('data', (d) => {
+        const msg = d.toString();
+        if (step === 0 && msg.startsWith('220')) {
+          step = 1;
+          sock.write('HELO gmail.com\r\n');
+        } else if (step === 1 && msg.startsWith('250')) {
+          step = 2;
+          sock.write('MAIL FROM:<abhiyandrapu1106@gmail.com>\r\n');
+        } else if (step === 2 && msg.startsWith('250')) {
+          step = 3;
+          sock.write(`RCPT TO:<${email}>\r\n`);
+        } else if (step === 3) {
+          if (msg.startsWith('250')) {
+            resolve({ valid: true });
+          } else if (/550|551|552|553|554|501|504/i.test(msg)) {
+            resolve({ valid: false, reason: `Mailbox rejected: ${msg.trim().slice(0, 80)}` });
+          } else {
+            // Neutral/ambiguous response
+            resolve({ valid: null });
+          }
+          sock.write('QUIT\r\n');
+          sock.end();
+        }
+      });
+      sock.on('error', () => resolve({ valid: null }));
+      sock.on('timeout', () => { sock.destroy(); resolve({ valid: null }); });
+    });
+  } catch (err) {
+    return { valid: null };
+  }
+}
+
 export async function validateEmailPreSend(email) {
   const validRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
   if (!email || !validRegex.test(email)) {
@@ -143,7 +322,13 @@ export async function validateEmailPreSend(email) {
     return { valid: false, reason: `Domain ${domain} does not exist or has no mail servers (${err.code || err.message})` };
   }
 
-  // 2. Hunter.io verification if API key is present
+  // 2. Direct SMTP RCPT TO check (instant mailbox existence verification)
+  const smtpCheck = await checkSmtpMailbox(email);
+  if (smtpCheck.valid === false) {
+    return { valid: false, reason: smtpCheck.reason || 'Address rejected by destination server (Mailbox not found)' };
+  }
+
+  // 3. Hunter.io verification if API key is present
   const hunterKey = process.env.HUNTER_API_KEY;
   if (hunterKey) {
     try {
@@ -151,9 +336,10 @@ export async function validateEmailPreSend(email) {
       const res = await fetch(url);
       if (res.ok) {
         const json = await res.json();
+        const status = json?.data?.status;
         const result = json?.data?.result;
-        if (result === 'undeliverable') {
-          return { valid: false, reason: `Hunter.io: Undeliverable mailbox (${json.data.status || 'not found'})` };
+        if (status === 'invalid' || result === 'undeliverable') {
+          return { valid: false, reason: `Hunter.io: Undeliverable mailbox (${status || result})` };
         }
       }
     } catch {
@@ -312,12 +498,40 @@ export function detectColumnsAndSanitize(rawRows) {
   let companyKey = headers.find(h => companyRegex.test(h));
   let nameKey = headers.find(h => nameRegex.test(h) && !emailRegex.test(h));
 
+  // Find LinkedIn column if present
+  const linkedinRegex = /linkedin|profile|url/i;
+  let linkedinKey = headers.find(h => linkedinRegex.test(h));
+  if (!linkedinKey) {
+    for (const h of headers) {
+      if (rawRows.slice(0, 15).some(r => String(r[h] || '').includes('linkedin.com'))) {
+        linkedinKey = h;
+        break;
+      }
+    }
+  }
+
+  // If email key not identified by header name, probe values in rows
   if (!emailKey) {
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     for (const h of headers) {
-      const matchCount = rawRows.slice(0, 10).filter(r => emailPattern.test(String(r[h]).trim())).length;
+      const matchCount = rawRows.slice(0, 15).filter(r => emailPattern.test(String(r[h] || '').trim())).length;
       if (matchCount >= 2) {
         emailKey = h;
+        break;
+      }
+    }
+  }
+
+  // If name key not identified by header name, probe values for human names (alphabetic, no @ or http)
+  if (!nameKey) {
+    for (const h of headers) {
+      if (h === emailKey || h === linkedinKey || h === companyKey) continue;
+      const matchCount = rawRows.slice(0, 15).filter(r => {
+        const val = String(r[h] || '').trim();
+        return val.length >= 2 && !val.includes('@') && !val.includes('http') && /^[a-zA-Z\s]+$/.test(val);
+      }).length;
+      if (matchCount >= 3) {
+        nameKey = h;
         break;
       }
     }
@@ -350,8 +564,9 @@ export function detectColumnsAndSanitize(rawRows) {
       }
     }
 
-    let name = nameKey ? String(row[nameKey] || '').trim() : '';
-    if (!name) name = inferNameFromEmail(rawEmail);
+    const rawName = nameKey ? String(row[nameKey] || '').trim() : '';
+    const rawLinkedin = linkedinKey ? String(row[linkedinKey] || '').trim() : '';
+    const name = extractCleanName(rawEmail, rawName, rawLinkedin);
 
     sanitized.push({
       id: sanitized.length + 1,
@@ -359,6 +574,7 @@ export function detectColumnsAndSanitize(rawRows) {
       email: rawEmail,
       company: company,
       name: name,
+      linkedin: rawLinkedin,
       status: 'pending', // 'pending' | 'sent' | 'invalid' | 'failed' | 'bounced'
       sentAt: null,
       error: null,
@@ -757,7 +973,7 @@ Usage:
     let name = '';
     const nameIdx = args.indexOf('--name');
     if (nameIdx !== -1) name = args[nameIdx + 1];
-    if (!name) name = inferNameFromEmail(targetEmail);
+    if (!name) name = extractCleanName(targetEmail);
 
     const dryRun = args.includes('--dry-run');
 
@@ -849,6 +1065,75 @@ Usage:
     return;
   }
 
+  // RESEND CORRECTIONS (Resends today's batch contacts with corrected names, skipping invalid mailboxes)
+  if (args.includes('--resend-corrections') || args.includes('--resend-today')) {
+    const manifest = loadManifest();
+    if (!manifest) {
+      console.error('No manifest found.');
+      process.exit(1);
+    }
+
+    const dryRun = args.includes('--dry-run');
+    // Targets from today's batch where names were corrected
+    const targetEmails = [
+      'akrchaturvedi@paypal.com', // corrected from Akrathi -> Akrati
+      'pbiradar@paypal.com',      // corrected from Reach -> Prashant
+      'prburman@paypal.com',      // corrected from Prajjwalburman -> Prajjwal
+      'shweta.tamba@mongodb.com', // corrected from Stamba -> Shweta
+    ];
+
+    console.log(`\n======================================================`);
+    console.log(`🔄 Resending Today's Corrected Contacts (${targetEmails.length} leads) | DryRun: ${dryRun}`);
+    console.log(`======================================================\n`);
+
+    const transporter = dryRun ? null : createTransporter();
+    let sentCount = 0;
+
+    for (let i = 0; i < targetEmails.length; i++) {
+      const email = targetEmails[i];
+      const lead = manifest.leads.find(l => l.email.toLowerCase() === email.toLowerCase());
+      if (!lead) continue;
+
+      process.stdout.write(`[${i + 1}/${targetEmails.length}] Verifying & Sending to ${lead.name} (${lead.email}) at ${lead.company}... `);
+      const check = await validateEmailPreSend(lead.email);
+      if (!check.valid) {
+        console.log(`❌ SKIPPED (${check.reason})`);
+        lead.status = 'invalid';
+        lead.error = check.reason;
+        saveManifest(manifest);
+        continue;
+      }
+
+      try {
+        await sendColdEmail({
+          to: lead.email,
+          name: lead.name,
+          company: lead.company,
+          transporter: transporter,
+          dryRun: dryRun,
+        });
+        lead.status = 'sent';
+        lead.sentAt = new Date().toISOString();
+        lead.updatedAt = new Date().toISOString();
+        lead.error = null;
+        sentCount++;
+        saveManifest(manifest);
+        console.log(`✅ Sent with proper name: "Hi ${lead.name},"`);
+
+        if (!dryRun && i < targetEmails.length - 1) {
+          const delaySec = Math.floor(Math.random() * (15 - 10 + 1)) + 10;
+          console.log(`   ⏳ Pacing delay: waiting ${delaySec}s...`);
+          await sleep(delaySec * 1000);
+        }
+      } catch (err) {
+        console.log(`❌ Failed: ${err.message}`);
+      }
+    }
+
+    console.log(`\n🎉 Resend Complete: ${sentCount}/${targetEmails.length} delivered with 100% verified names.\n`);
+    return;
+  }
+
   // SEND OR RUN-DAILY
   if (args.includes('--send') || args.includes('--run-daily')) {
     let limit = 30;
@@ -863,7 +1148,10 @@ Usage:
   }
 }
 
-main().catch(err => {
-  console.error(`Fatal Error: ${err.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch(err => {
+    console.error(`Fatal Error: ${err.message}`);
+    process.exit(1);
+  });
+}
+

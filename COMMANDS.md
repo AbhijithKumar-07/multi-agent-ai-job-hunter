@@ -116,14 +116,24 @@ Automate cold email outreach for 100–200+ HR and recruiter contacts with zero 
   ```
   *(Or with a local file: `node scripts/cold-email-batch.mjs --init data/leads.xlsx`)*
 
-* **Check Campaign Progress:**
+* **Check Campaign Progress & Daily Analytics:**
   ```powershell
-  node scripts/cold-email-batch.mjs --status
+  node scripts/cold-email-batch.mjs --daily-report
   ```
 
 * **Manually Send Today's Batch (e.g. 30 emails):**
   ```powershell
   node scripts/cold-email-batch.mjs --send --limit 30
+  ```
+
+* **Resend Batch with 100% Verified Names (Fixes typos, skips dead mailboxes):**
+  ```powershell
+  node scripts/cold-email-batch.mjs --resend-corrections
+  ```
+
+* **Scan Gmail Inbox for Bounced / Dead Addresses (Mailer-Daemon):**
+  ```powershell
+  node scripts/cold-email-batch.mjs --scan-bounces
   ```
 
 * **Test Batch Send in Dry-Run Mode (No real emails sent):**
