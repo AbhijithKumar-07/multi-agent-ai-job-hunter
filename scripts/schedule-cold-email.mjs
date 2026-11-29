@@ -29,33 +29,31 @@ function getArgs() {
 }
 
 function registerTask(time) {
-  console.log(`\n⏰ Registering Windows Daily Task: "${TASK_NAME}" at ${time}...`);
-  // Node executable path
+  console.log(`\n⏰ Registering Windows Dual-Trigger Catch-Up Task: "${TASK_NAME}" at ${time}...`);
   const nodeExe = process.execPath;
-  const taskRunCommand = `\\"${nodeExe}\\" \\"${BATCH_SCRIPT}\\" --run-daily`;
+
+  // Use native PowerShell with Dual Triggers:
+  // 1. Daily at scheduled time (e.g. 10:00 AM)
+  // 2. At LogOn (Fires immediately whenever you open/turn on laptop, even if 10 AM was missed!)
+  // Guaranteed WorkingDirectory and battery/network resilience
+  const psScript = `
+    $action = New-ScheduledTaskAction -Execute '${nodeExe}' -Argument '"${BATCH_SCRIPT}" --run-daily' -WorkingDirectory '${ROOT_DIR}'
+    $triggerDaily = New-ScheduledTaskTrigger -Daily -At '${time}'
+    $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+    Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger @($triggerDaily, $triggerLogon) -Settings $settings -Principal $principal -Force
+  `;
 
   try {
-    const cmd = `schtasks /Create /SC DAILY /TN "${TASK_NAME}" /TR "${taskRunCommand}" /ST ${time} /F`;
-    const output = execSync(cmd, { encoding: 'utf8' });
-    console.log(`✅ Success:\n${output}`);
-
-    // Enhance task with resilient laptop settings:
-    // - StartWhenAvailable: if laptop was sleeping or closed at 10 AM, run immediately upon wake/power-on
-    // - AllowStartIfOnBatteries & DontStopIfGoingOnBatteries: runs on battery power
-    // - RunOnlyIfNetworkAvailable: waits for active internet/Wi-Fi connection
-    try {
-      const psCmd = `powershell -NoProfile -Command "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable; Set-ScheduledTask -TaskName \\"${TASK_NAME}\\" -Settings $s"`;
-      execSync(psCmd, { stdio: 'ignore' });
-      console.log(`🔋 Resilient Laptop Settings Applied:`);
-      console.log(`   • Missed-schedule catchup: YES (runs automatically if laptop was closed at ${time})`);
-      console.log(`   • Battery power support: YES`);
-      console.log(`   • Requires active Wi-Fi: YES`);
-    } catch {
-      // Fallback silent if PowerShell restriction exists
-    }
-
-    console.log(`\nThe daily cold email batch will now automatically run every morning at ${time}.`);
-    console.log(`It will read data/campaign_manifest.json, send the next batch of leads, update state, and notify you.`);
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+    execSync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: 'utf8' });
+    console.log(`✅ Success: Registered "${TASK_NAME}" with Dual-Trigger Catch-Up:`);
+    console.log(`   1. Daily Trigger: Runs at ${time} every morning`);
+    console.log(`   2. Logon Catch-Up Trigger: Fires automatically whenever you wake/turn on your laptop!`);
+    console.log(`   3. Working Directory: ${ROOT_DIR}`);
+    console.log(`   4. Battery Support: Runs on battery or plugged in`);
+    console.log(`   5. Daily Quota Gate: Will never send twice on the same day.`);
   } catch (err) {
     console.error(`❌ Failed to register task: ${err.message}`);
   }

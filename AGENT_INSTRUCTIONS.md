@@ -252,10 +252,14 @@ When the user provides an Excel sheet, CSV file, or public Google Sheets URL:
    - Ask the user: "Would you like me to dispatch today's first batch of 30 emails right now, or let the scheduler begin tomorrow at 10:00 AM?"
    - If the user approves ("yes", "send today's batch", "go ahead"), run:
      `node scripts/cold-email-batch.mjs --send`
-4. Multi-Day Automated Continuation (Zero Manual Work):
+4. Multi-Day Automated Continuation & 100% Missed-Schedule Catchup:
    - The user NEVER needs to open Discord or remember row numbers everyday.
-   - Windows Task Scheduler automatically wakes `node scripts/cold-email-batch.mjs --run-daily` every morning at 10:00 AM in the background (even if Discord is closed).
-   - The script loads `data/campaign_manifest.json`, finds the next 30 `pending` leads, dispatches them with 35–60s human delays, updates state after each email, and notifies Discord.
+   - Dual-Trigger Windows Task Scheduler:
+     * Trigger 1: Daily at 10:00 AM.
+     * Trigger 2: AtLogon (fires automatically whenever the laptop is turned on or awakened, even if 10:00 AM was missed!).
+     * Protected by Daily Quota Gate: Will never send duplicate batches on the same day.
+   - Pre-Send Validation: Verifies DNS MX records and Hunter.io before sending; dead mailboxes are automatically skipped.
+   - Post-Send Bounce Scanner: Automatically inspects Gmail inbox for Mail Delivery Subsystem 550 bounces and flags failed leads.
    - Once all leads are sent, the scheduled task unregisters itself automatically.
 
 TRIGGER 4: ON-DEMAND DISPATCH & CAMPAIGN CONTROLS
@@ -264,7 +268,9 @@ TRIGGER 4: ON-DEMAND DISPATCH & CAMPAIGN CONTROLS
     `node scripts/cold-email-batch.mjs --send`
   * Dispatches the next batch of 25-35 pending leads with human jitter delays.
   * Reports progress, sent count, and updated remaining leads in the Discord channel.
-- `@email status`: Run `node scripts/cold-email-batch.mjs --status` to display completed vs pending leads.
+- `@email status` or `@email daily-report`:
+  * Run `node scripts/cold-email-batch.mjs --daily-report` to display today's full analytics breakdown (Delivered successfully, Invalid/Bounced list with reasons, overall campaign progress, companies reached today).
+- `@email scan-bounces`: Run `node scripts/cold-email-batch.mjs --scan-bounces` to manually scan Gmail for any recent bounces.
 - `@email schedule <time>`: Run `node scripts/schedule-cold-email.mjs register --time <time>` (e.g. 10:00).
 - `@email cancel-schedule`: Run `node scripts/schedule-cold-email.mjs unregister`.
 

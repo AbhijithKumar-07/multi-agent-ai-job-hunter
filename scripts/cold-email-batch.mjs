@@ -8,9 +8,9 @@
  * - Ingests Local (.csv, .xlsx, .xls) and Google Sheets (public URL)
  * - Intelligent column detection for Email, Company, and Recruiter Name
  * - Groups contacts company-wise
- * - Exact approved HR cold email template with Abhijith's credentials
- * - Automatic attachment of assets/AbhijithKumar_Resume.pdf
- * - Direct auto-send via Gmail App Password (Nodemailer)
+ * - Pre-send DNS MX & Hunter.io validation to prevent sending to dead/invalid mailboxes
+ * - Automated Gmail IMAP bounce scanner to detect 550 Mail Delivery Subsystem rejections
+ * - Full Daily Outreach Analytics (Delivered vs. Invalid/Bounced counts, exact email list)
  * - Safe daily dispatching (25-35 emails/day) with human-like jitter delays
  * - Persistent campaign state in data/campaign_manifest.json
  * - Discord Webhook notifications for automated daily reports
@@ -20,6 +20,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dns from 'node:dns/promises';
+import tls from 'node:tls';
 import nodemailer from 'nodemailer';
 import * as xlsx from 'xlsx';
 
@@ -113,7 +115,6 @@ export function inferNameFromEmail(email) {
   if (generic.includes(handle) || generic.some(g => handle.startsWith(g))) {
     return 'Hiring Team';
   }
-  // Try to split on dot, underscore, or numbers
   const cleaned = handle.split(/[._\d]/)[0];
   if (cleaned.length >= 2) {
     return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
@@ -122,11 +123,155 @@ export function inferNameFromEmail(email) {
 }
 
 // -------------------------------------------------------------
+// Pre-Send Email Validation (Syntax, MX DNS, Hunter.io)
+// -------------------------------------------------------------
+export async function validateEmailPreSend(email) {
+  const validRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!email || !validRegex.test(email)) {
+    return { valid: false, reason: 'Invalid email syntax format' };
+  }
+
+  const domain = email.split('@')[1].toLowerCase();
+
+  // 1. Check DNS MX records
+  try {
+    const mxRecords = await dns.resolveMx(domain);
+    if (!mxRecords || mxRecords.length === 0) {
+      return { valid: false, reason: `Domain ${domain} has no valid MX records` };
+    }
+  } catch (err) {
+    return { valid: false, reason: `Domain ${domain} does not exist or has no mail servers (${err.code || err.message})` };
+  }
+
+  // 2. Hunter.io verification if API key is present
+  const hunterKey = process.env.HUNTER_API_KEY;
+  if (hunterKey) {
+    try {
+      const url = `https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${hunterKey}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const json = await res.json();
+        const result = json?.data?.result;
+        if (result === 'undeliverable') {
+          return { valid: false, reason: `Hunter.io: Undeliverable mailbox (${json.data.status || 'not found'})` };
+        }
+      }
+    } catch {
+      // Do not block if Hunter rate limit or network glitch occurs
+    }
+  }
+
+  return { valid: true };
+}
+
+// -------------------------------------------------------------
+// Automated Gmail IMAP Bounce Scanner
+// -------------------------------------------------------------
+export async function scanGmailBounces() {
+  const user = process.env.GMAIL_USER || 'abhiyandrapu1106@gmail.com';
+  const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+
+  if (!pass) return [];
+
+  return new Promise((resolve) => {
+    const bouncedEmails = [];
+    const socket = tls.connect({ host: 'imap.gmail.com', port: 993, rejectUnauthorized: false }, () => {
+      socket.write(`a1 LOGIN "${user}" "${pass}"\r\n`);
+    });
+
+    let buffer = '';
+    let loggedIn = false;
+    let selectedInbox = false;
+    let searchDone = false;
+    let msgIds = [];
+
+    const timeout = setTimeout(() => {
+      try { socket.destroy(); } catch {}
+      resolve(bouncedEmails);
+    }, 12000);
+
+    socket.on('data', (data) => {
+      buffer += data.toString();
+
+      if (!loggedIn && buffer.includes('a1 OK')) {
+        loggedIn = true;
+        buffer = '';
+        socket.write(`a2 SELECT INBOX\r\n`);
+        return;
+      }
+
+      if (loggedIn && !selectedInbox && buffer.includes('a2 OK')) {
+        selectedInbox = true;
+        buffer = '';
+        socket.write(`a3 SEARCH FROM "mailer-daemon@googlemail.com"\r\n`);
+        return;
+      }
+
+      if (selectedInbox && !searchDone && buffer.includes('a3 OK')) {
+        searchDone = true;
+        const match = buffer.match(/\* SEARCH ([\d\s]+)/);
+        buffer = '';
+        if (match && match[1].trim()) {
+          msgIds = match[1].trim().split(/\s+/).map(Number).filter(Boolean);
+        }
+        if (msgIds.length === 0) {
+          clearTimeout(timeout);
+          socket.write(`a4 LOGOUT\r\n`);
+          socket.end();
+          resolve(bouncedEmails);
+          return;
+        }
+
+        // Fetch recent bounce notices (last 25)
+        const recent = msgIds.slice(-25).join(',');
+        socket.write(`a4 FETCH ${recent} (BODY.PEEK[TEXT]<0.1500>)\r\n`);
+        return;
+      }
+
+      if (searchDone && (buffer.includes('a4 OK') || buffer.includes('FETCH (BODY'))) {
+        // Extract bounced addresses
+        // Regex matches: "Your message wasn't delivered to <email> because the address couldn't be found"
+        const regexes = [
+          /Your message wasn't delivered to\s+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi,
+          /The following address\(es\) failed:\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi,
+          /([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\s*550/gi,
+        ];
+
+        for (const reg of regexes) {
+          let m;
+          while ((m = reg.exec(buffer)) !== null) {
+            const raw = m[1].toLowerCase();
+            if (raw && !bouncedEmails.includes(raw) && raw !== user.toLowerCase()) {
+              bouncedEmails.push(raw);
+            }
+          }
+        }
+
+        if (buffer.includes('a4 OK')) {
+          clearTimeout(timeout);
+          socket.write(`a5 LOGOUT\r\n`);
+          socket.end();
+          resolve(bouncedEmails);
+        }
+      }
+    });
+
+    socket.on('error', () => {
+      clearTimeout(timeout);
+      resolve(bouncedEmails);
+    });
+
+    socket.on('end', () => {
+      clearTimeout(timeout);
+      resolve(bouncedEmails);
+    });
+  });
+}
+
+// -------------------------------------------------------------
 // Sheet & CSV Parsing
 // -------------------------------------------------------------
 export async function fetchGoogleSheetCsv(url) {
-  // Convert standard Google Sheet URL to direct CSV export
-  // e.g. https://docs.google.com/spreadsheets/d/ID/edit?gid=0#gid=0 -> https://docs.google.com/spreadsheets/d/ID/export?format=csv&gid=0
   const match = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
   if (!match) throw new Error('Invalid Google Sheets URL.');
   const sheetId = match[1];
@@ -167,7 +312,6 @@ export function detectColumnsAndSanitize(rawRows) {
   let companyKey = headers.find(h => companyRegex.test(h));
   let nameKey = headers.find(h => nameRegex.test(h) && !emailRegex.test(h));
 
-  // If email key not identified by header name, probe values in rows
   if (!emailKey) {
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     for (const h of headers) {
@@ -191,10 +335,8 @@ export function detectColumnsAndSanitize(rawRows) {
     const row = rawRows[i];
     const rawEmail = String(row[emailKey] || '').trim().toLowerCase();
 
-    // Skip empty or invalid email rows
     if (!rawEmail || !validEmailRegex.test(rawEmail)) continue;
 
-    // Deduplicate
     if (seenEmails.has(rawEmail)) continue;
     seenEmails.add(rawEmail);
 
@@ -203,7 +345,6 @@ export function detectColumnsAndSanitize(rawRows) {
     if (!company || company.length < 2) {
       company = inferCompanyFromDomain(rawEmail);
     } else {
-      // Normalize casing if all lowercase or all uppercase
       if (company === company.toLowerCase() || (company === company.toUpperCase() && company.length > 3)) {
         company = company.charAt(0).toUpperCase() + company.slice(1).toLowerCase();
       }
@@ -214,17 +355,16 @@ export function detectColumnsAndSanitize(rawRows) {
 
     sanitized.push({
       id: sanitized.length + 1,
-      originalRow: i + 2, // 1-indexed Excel row
+      originalRow: i + 2,
       email: rawEmail,
       company: company,
       name: name,
-      status: 'pending', // 'pending' | 'sent' | 'failed'
+      status: 'pending', // 'pending' | 'sent' | 'invalid' | 'failed' | 'bounced'
       sentAt: null,
       error: null,
     });
   }
 
-  // Sort and group by company name
   sanitized.sort((a, b) => a.company.localeCompare(b.company));
   sanitized.forEach((item, index) => {
     item.id = index + 1;
@@ -259,7 +399,7 @@ export function saveManifest(manifest) {
 // -------------------------------------------------------------
 export function createTransporter() {
   const user = process.env.GMAIL_USER || 'abhiyandrapu1106@gmail.com';
-  const pass = process.env.GMAIL_APP_PASSWORD;
+  const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
 
   if (!pass) {
     throw new Error('GMAIL_APP_PASSWORD is not set in .env. Please configure your Gmail 16-character App Password.');
@@ -325,27 +465,124 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+// Helper: Get local date string YYYY-MM-DD (Asia/Kolkata IST)
+export function getLocalDateString(d = new Date()) {
+  const dateObj = typeof d === 'string' ? new Date(d) : d;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.TIMEZONE || 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dateObj);
+}
+
+// -------------------------------------------------------------
+// Daily Analytics Formatter
+// -------------------------------------------------------------
+export function formatDailyAnalytics(manifest, targetDateStr = null) {
+  const dateStr = targetDateStr || getLocalDateString();
+
+  // Filter leads touched on this date in local time
+  const sentToday = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === dateStr);
+  const invalidToday = manifest.leads.filter(l => (l.status === 'invalid' || l.status === 'bounced') && ((l.sentAt && getLocalDateString(l.sentAt) === dateStr) || (l.updatedAt && getLocalDateString(l.updatedAt) === dateStr)));
+
+  // Overall totals
+  const totalSent = manifest.leads.filter(l => l.status === 'sent').length;
+  const totalInvalid = manifest.leads.filter(l => l.status === 'invalid' || l.status === 'bounced').length;
+  const totalPending = manifest.leads.filter(l => l.status === 'pending').length;
+  const totalProcessed = totalSent + totalInvalid;
+  const progressPercent = ((totalProcessed / manifest.leads.length) * 100).toFixed(1);
+
+  const companiesToday = [...new Set(sentToday.map(l => l.company))];
+
+  let msg = `📊 **Daily Cold Email Analytics — ${dateStr}**\n`;
+  msg += `───────────────────────────────────────\n`;
+  msg += `✅ **Delivered Successfully Today:** ${sentToday.length} emails\n`;
+  msg += `❌ **Invalid / Bounced Detected:** ${invalidToday.length} emails\n`;
+
+  if (invalidToday.length > 0) {
+    msg += `   **Bounced/Skipped List:**\n`;
+    invalidToday.forEach(l => {
+      msg += `   • \`${l.email}\` (${l.company}) — ${l.error || 'Address rejected'}\n`;
+    });
+  }
+
+  msg += `───────────────────────────────────────\n`;
+  msg += `📈 **Campaign Overall:** ${totalProcessed} / ${manifest.leads.length} completed (${progressPercent}%)\n`;
+  msg += `• Sent: ${totalSent} | Invalid: ${totalInvalid} | Pending: ${totalPending}\n`;
+  if (companiesToday.length > 0) {
+    msg += `🏢 **Companies Reached Today:** ${companiesToday.slice(0, 8).join(', ')}${companiesToday.length > 8 ? '...' : ''}\n`;
+  }
+  msg += totalPending > 0
+    ? `⏰ **Next Batch:** Tomorrow at 10:00 AM (or run \`@email send now\`)\n`
+    : `🎉 **Campaign 100% Finished!** All leads in sheet processed.\n`;
+  msg += `───────────────────────────────────────`;
+
+  return msg;
+}
+
 // -------------------------------------------------------------
 // Batch Dispatch Runner
 // -------------------------------------------------------------
-export async function runBatch({ limit = 30, dryRun = false }) {
+export async function runBatch({ limit = 30, dryRun = false, isDailyRun = false }) {
   const manifest = loadManifest();
   if (!manifest) {
     console.error('❌ No active campaign found. Initialize one first with: node scripts/cold-email-batch.mjs --init <file_or_url>');
     process.exit(1);
   }
 
+  if (!manifest.dailyLogs) manifest.dailyLogs = {};
+  const todayStr = getLocalDateString();
+
+  // If triggered by daily scheduler / logon catch-up, ensure we don't repeat today's quota
+  if (isDailyRun) {
+    const todayLog = manifest.dailyLogs[todayStr];
+    const todaySentFromLeads = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === todayStr).length;
+    const effectiveTodaySent = Math.max(todayLog?.sentCount || 0, todaySentFromLeads);
+    if (effectiveTodaySent >= limit) {
+      console.log(`\n✅ Today's scheduled batch (${effectiveTodaySent} emails) was already completed on ${todayStr}.`);
+      console.log(`   Next batch will automatically run tomorrow at 10:00 AM.\n`);
+      return;
+    }
+  }
+
+  // 1. Scan for any bounced emails in Gmail inbox first
+  if (!dryRun) {
+    console.log('🔍 Scanning Gmail for bounce notices (Mailer-Daemon)...');
+    try {
+      const bouncedList = await scanGmailBounces();
+      if (bouncedList.length > 0) {
+        let updatedBounces = 0;
+        bouncedList.forEach(bEmail => {
+          const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
+          if (match && match.status !== 'invalid' && match.status !== 'bounced') {
+            match.status = 'invalid';
+            match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
+            match.updatedAt = new Date().toISOString();
+            updatedBounces++;
+          }
+        });
+        if (updatedBounces > 0) {
+          saveManifest(manifest);
+          console.log(`   ⚠️ Found & marked ${updatedBounces} bounced emails as invalid.`);
+        }
+      }
+    } catch (err) {
+      console.warn(`   IMAP scan notice: ${err.message}`);
+    }
+  }
+
   const pendingLeads = manifest.leads.filter(l => l.status === 'pending');
   if (pendingLeads.length === 0) {
-    console.log('🎉 Campaign Complete! All leads in this spreadsheet have been emailed.');
-    await notifyDiscord(`🎉 **Campaign Complete!** All ${manifest.leads.length} leads in campaign "${manifest.campaignId}" have been successfully contacted.`);
+    console.log('🎉 Campaign Complete! All leads in this spreadsheet have been processed.');
+    await notifyDiscord(`🎉 **Campaign Complete!** All ${manifest.leads.length} leads in campaign "${manifest.campaignId}" have been successfully processed.`);
     return;
   }
 
   const batch = pendingLeads.slice(0, limit);
   console.log(`\n======================================================`);
   console.log(`🚀 Starting Cold Email Batch (${batch.length} leads) | DryRun: ${dryRun}`);
-  console.log(`   Total Leads: ${manifest.leads.length} | Sent so far: ${manifest.leads.filter(l => l.status === 'sent').length} | Remaining: ${pendingLeads.length}`);
+  console.log(`   Total Leads: ${manifest.leads.length} | Sent so far: ${manifest.leads.filter(l => l.status === 'sent').length} | Pending: ${pendingLeads.length}`);
   console.log(`======================================================\n`);
 
   let transporter = null;
@@ -354,12 +591,25 @@ export async function runBatch({ limit = 30, dryRun = false }) {
   }
 
   let sentCount = 0;
+  let invalidCount = 0;
   let failCount = 0;
 
   for (let i = 0; i < batch.length; i++) {
     const lead = batch[i];
     const progress = `[${i + 1}/${batch.length}]`;
-    console.log(`${progress} Sending to ${lead.name} (${lead.email}) at ${lead.company}...`);
+
+    // Pre-send validation (DNS MX check & Hunter.io)
+    process.stdout.write(`${progress} Validating & Sending to ${lead.name} (${lead.email}) at ${lead.company}... `);
+    const check = await validateEmailPreSend(lead.email);
+    if (!check.valid) {
+      lead.status = 'invalid';
+      lead.error = check.reason;
+      lead.updatedAt = new Date().toISOString();
+      invalidCount++;
+      saveManifest(manifest);
+      console.log(`❌ SKIPPED (${check.reason})`);
+      continue;
+    }
 
     try {
       const result = await sendColdEmail({
@@ -372,15 +622,15 @@ export async function runBatch({ limit = 30, dryRun = false }) {
 
       lead.status = 'sent';
       lead.sentAt = new Date().toISOString();
+      lead.updatedAt = new Date().toISOString();
       lead.error = null;
       sentCount++;
-      console.log(`   ✅ Sent successfully!`);
+      console.log(`✅ Sent!`);
 
-      // Persist state after EVERY send so interruptions never cause duplicate emails
       manifest.lastRunAt = new Date().toISOString();
       saveManifest(manifest);
 
-      // Jitter delay between emails (35 to 60s) to look human (skip if dry run or last email)
+      // Pacing delay (35 to 55s) between sends
       if (!dryRun && i < batch.length - 1) {
         const delaySec = Math.floor(Math.random() * (55 - 35 + 1)) + 35;
         console.log(`   ⏳ Pacing delay: waiting ${delaySec}s before next email...`);
@@ -389,21 +639,42 @@ export async function runBatch({ limit = 30, dryRun = false }) {
     } catch (err) {
       lead.status = 'failed';
       lead.error = err.message;
+      lead.updatedAt = new Date().toISOString();
       failCount++;
-      console.error(`   ❌ Failed: ${err.message}`);
+      console.log(`❌ Failed: ${err.message}`);
       saveManifest(manifest);
     }
   }
 
-  const remaining = manifest.leads.filter(l => l.status === 'pending').length;
-  const summaryMsg = `📬 **Daily Outreach Report**\n- **Sent Today:** ${sentCount}/${batch.length}\n- **Failed Today:** ${failCount}\n- **Total Completed:** ${manifest.leads.filter(l => l.status === 'sent').length}/${manifest.leads.length}\n- **Remaining Pending:** ${remaining} leads\n${remaining > 0 ? '⏰ Next batch scheduled for tomorrow.' : '🎉 Campaign is 100% complete!'}`;
+  // 2. Post-batch scan for immediate bounces
+  if (!dryRun && sentCount > 0) {
+    console.log('🔍 Checking for immediate delivery bounces...');
+    try {
+      const bouncedList = await scanGmailBounces();
+      bouncedList.forEach(bEmail => {
+        const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
+        if (match && match.status === 'sent') {
+          match.status = 'invalid';
+          match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
+          match.updatedAt = new Date().toISOString();
+        }
+      });
+      saveManifest(manifest);
+    } catch {}
+  }
 
-  console.log(`\n======================================================`);
-  console.log(`📊 Batch Summary:`);
-  console.log(`   Sent: ${sentCount} | Failed: ${failCount} | Remaining in queue: ${remaining}`);
-  console.log(`======================================================\n`);
+  // Save daily log
+  manifest.dailyLogs[todayStr] = {
+    sentCount: (manifest.dailyLogs[todayStr]?.sentCount || 0) + sentCount,
+    invalidCount: (manifest.dailyLogs[todayStr]?.invalidCount || 0) + invalidCount,
+    completedAt: new Date().toISOString(),
+  };
+  saveManifest(manifest);
 
-  await notifyDiscord(summaryMsg);
+  const analyticsReport = formatDailyAnalytics(manifest, todayStr);
+  console.log(`\n${analyticsReport}\n`);
+
+  await notifyDiscord(analyticsReport);
 }
 
 // -------------------------------------------------------------
@@ -420,30 +691,56 @@ Usage:
   node scripts/cold-email-batch.mjs --send [--limit <N>] [--dry-run]
   node scripts/cold-email-batch.mjs --run-daily
   node scripts/cold-email-batch.mjs --status
+  node scripts/cold-email-batch.mjs --daily-report
+  node scripts/cold-email-batch.mjs --scan-bounces
   node scripts/cold-email-batch.mjs --single <email> [--company <Name>] [--name <Name>] [--dry-run]
     `);
     process.exit(0);
   }
 
-  // STATUS
-  if (args.includes('--status')) {
+  // STATUS & DAILY REPORT
+  if (args.includes('--status') || args.includes('--daily-report')) {
     const manifest = loadManifest();
     if (!manifest) {
       console.log('No active campaign found.');
       return;
     }
-    const sent = manifest.leads.filter(l => l.status === 'sent').length;
-    const pending = manifest.leads.filter(l => l.status === 'pending').length;
-    const failed = manifest.leads.filter(l => l.status === 'failed').length;
-    console.log(`\nCampaign: ${manifest.campaignId}`);
-    console.log(`Source: ${manifest.source}`);
-    console.log(`Created: ${manifest.createdAt}`);
-    console.log(`Total Leads: ${manifest.leads.length}`);
-    console.log(`Status: Sent: ${sent} | Pending: ${pending} | Failed: ${failed}`);
+    const report = formatDailyAnalytics(manifest);
+    console.log(`\n${report}\n`);
     return;
   }
 
-  // SINGLE EMAIL (used by @email to: hr@company.com)
+  // SCAN BOUNCES
+  if (args.includes('--scan-bounces')) {
+    const manifest = loadManifest();
+    if (!manifest) {
+      console.log('No active campaign found.');
+      return;
+    }
+    console.log('Scanning Gmail inbox for bounce notices...');
+    const bounced = await scanGmailBounces();
+    console.log(`Found ${bounced.length} bounced addresses in inbox.`);
+    let updated = 0;
+    bounced.forEach(bEmail => {
+      const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
+      if (match && match.status !== 'invalid' && match.status !== 'bounced') {
+        match.status = 'invalid';
+        match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
+        match.updatedAt = new Date().toISOString();
+        updated++;
+        console.log(`  • Marked ${bEmail} (${match.company}) as invalid.`);
+      }
+    });
+    if (updated > 0) {
+      saveManifest(manifest);
+      console.log(`✅ Updated ${updated} leads in manifest.`);
+    } else {
+      console.log('All found bounces were already flagged.');
+    }
+    return;
+  }
+
+  // SINGLE EMAIL
   if (args.includes('--single')) {
     const emailIdx = args.indexOf('--single') + 1;
     const targetEmail = args[emailIdx];
@@ -463,6 +760,14 @@ Usage:
     if (!name) name = inferNameFromEmail(targetEmail);
 
     const dryRun = args.includes('--dry-run');
+
+    // Pre-send validation
+    const check = await validateEmailPreSend(targetEmail);
+    if (!check.valid) {
+      console.error(`❌ Cannot send: ${targetEmail} is invalid (${check.reason}).`);
+      process.exit(1);
+    }
+
     console.log(`\nSending Single Cold Email to: ${name} (${targetEmail}) at ${company}`);
     console.log(`Subject: ${generateEmailSubject(company)}`);
     console.log(`Attachment: AbhijithKumar_Resume.pdf\n`);
@@ -512,7 +817,6 @@ Usage:
       process.exit(1);
     }
 
-    // Company breakdown
     const companyCounts = {};
     sanitizedLeads.forEach(l => {
       companyCounts[l.company] = (companyCounts[l.company] || 0) + 1;
@@ -526,6 +830,7 @@ Usage:
       totalLeads: sanitizedLeads.length,
       dailyLimit: 30,
       companiesCount: Object.keys(companyCounts).length,
+      dailyLogs: {},
       leads: sanitizedLeads,
     };
 
@@ -552,7 +857,8 @@ Usage:
       limit = parseInt(args[limIdx + 1], 10) || 30;
     }
     const dryRun = args.includes('--dry-run');
-    await runBatch({ limit, dryRun });
+    const isDailyRun = args.includes('--run-daily');
+    await runBatch({ limit, dryRun, isDailyRun });
     return;
   }
 }
