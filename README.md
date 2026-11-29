@@ -41,11 +41,14 @@ flowchart LR
 * **Strict 1-Page Verification:** Auto-verifies single-page fit (`pages == 1`) with flate-decoded stream inspection, keeping critical sections (Hawk Aerospace, Position of Responsibility) protected.
 
 ### 4. ✉️ `@email` (Cold Outreach Specialist)
-* **Single On-Demand Cold Emails:** Supports `@email to: <email>` in main channels without extra parameters, auto-inferring company from the email domain and the recruiter's name.
-* **Automated Batch Cold Email Campaigns:** Ingests local spreadsheets (`.xlsx`, `.xls`, `.csv`) or public Google Sheets URLs with auto-column detection, skipping nulls, and sorting by company.
+* **Single On-Demand Cold Emails:** Supports `@email to: <email>` in main channels without extra parameters, auto-inferring company from the email domain, prompting for 💼 HR Cold Email vs 🤝 Referral Request mode, and addressing contacts properly.
 * **Always Attaches Base Resume:** Automatically attaches the candidate's verified base PDF resume (`assets/AbhijithKumar_Resume.pdf`) compiled directly from the master LaTeX template.
-* **Multi-Day Background Automation:** Persistent queue in `data/campaign_manifest.json` with native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) to dispatch safe daily morning batches (25–35 emails/day) with 35–60s human-like jitter delays without opening Discord.
-* **Direct Gmail Auto-Send:** Authenticated via Gmail App Password using Nodemailer, with optional Discord Webhook progress alerts.
+* **Automated Batch Cold Email Campaigns:** Ingests local spreadsheets (`.xlsx`, `.xls`, `.csv`) or public Google Sheets URLs with robust schema auto-detection, grouping contacts by company.
+* **Zero-Guesswork Name Extraction:** Automatically parses real human first names directly from email handles (`first.last`, `first_last`), strips numbers and tag handles (e.g. `abhijithcool` $\to$ `Abhijith`, `ankitcool685` $\to$ `Ankit`), splits concatenated surnames (`himanshusharma` $\to$ `Himanshu`), and cross-verifies against LinkedIn slugs to fix typos (`akrathi` $\to$ `Akrati`). Blacklists awkward handles (`Reach`, `Scrty`) and safely defaults to `"Hiring Team"`.
+* **Direct SMTP Pre-Send Verification (Zero Dead Mailboxes):** Connects directly to the recipient company's mail exchange on port 25 and verifies mailbox existence via `RCPT TO` prior to dispatching. If the mailbox is rejected (e.g. `550 Address rejected`), the email is instantly aborted and marked invalid.
+* **Automated IMAP Bounce Scanner:** Scans your Gmail inbox over TLS IMAP for `mailer-daemon@googlemail.com` notices and flags any dead mailboxes permanently in `data/campaign_manifest.json`.
+* **Dual-Trigger Windows Background Scheduler with Missed-Run Catch-Up:** Native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) with dual triggers (`Daily at 10:00 AM` + `AtLogOn`). If your laptop is closed or asleep at 10:00 AM, the task automatically catches up the moment you wake up or log in. Protected by an Indian Standard Time (IST) Daily Quota Gate so duplicate batches are never sent.
+* **Executive Daily Summary:** Clutter-free daily progress card with visual progress bars, batch completion status, and company tracking (`node scripts/cold-email-batch.mjs --daily-report`).
 
 ### 5. 💼 `@linkedin` (LinkedIn Outreach Specialist)
 * **Direct 1-Click Search Links:** Generates targeted LinkedIn search URLs without requiring scraping or LinkedIn API keys.
@@ -69,8 +72,8 @@ The repository contains modular, standalone Node.js ES modules:
 | `search-jobs.mjs` | `node scripts/search-jobs.mjs --query "sde intern" --location "India" --days 3` | Merges JSearch & Google Jobs results, applies recency filters, and extracts stipends. |
 | `hunter.mjs` | `node scripts/hunter.mjs find --domain company.com --first John --last Doe` | Verifies corporate email addresses via Hunter.io with confidence scores. |
 | `make-pdf.mjs` | `node scripts/make-pdf.mjs jobs/<slug>/resume.tex` | Compiles authentic Overleaf LaTeX via standalone Tectonic engine in ~1.8s & verifies single-page fit. |
-| `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --init "<sheet_url_or_file>"` | Ingests Google Sheets/Excel, detects schema, groups by company & sends safe batches with jitter delays. |
-| `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Windows Task Scheduler for set-and-forget morning batch outreach (no Discord needed). |
+| `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --send` | Ingests sheets, validates MX/SMTP, extracts verified names, sends safe batches with jitter, or reports daily summary (`--daily-report`). |
+| `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Dual-Trigger Windows Task Scheduler (10:00 AM + Logon catch-up) for set-and-forget morning outreach. |
 | `check-posting.mjs`| `node scripts/check-posting.mjs --url "<apply-url>"` | Validates if Greenhouse, Lever, or Ashby job postings are still active. |
 | `links.mjs` | `node scripts/links.mjs gmail --to "..." --subject "..." --body "..."` | Generates pre-filled 1-click Gmail compose links. |
 | `archive.mjs` | `node scripts/archive.mjs --olderThanDays 30` | Safely moves old job folders to `jobs_archive/` to keep your workspace clean. |
@@ -128,7 +131,9 @@ DISCORD_WEBHOOK_URL=your_discord_webhook_url
   * `email to: <email>` — Single cold email or referral (prompts 💼 HR Cold Email vs 🤝 Referral Request, attaches base resume).
   * `email batch <file_or_url>` — Ingests Excel, CSV, or Google Sheets URL, groups by company & auto-schedules daily morning batches.
   * `email send now` — Immediately dispatch the next batch of cold emails without waiting for tomorrow morning.
-  * `email status` — View active campaign progress (sent, pending, failed counts).
+  * `email resend-corrections` — Resends to contacts with corrected names, strictly skipping dead mailboxes.
+  * `email status` — View clean executive daily summary and campaign progress bar.
+  * `email scan-bounces` — Scans Gmail inbox for Mailer-Daemon bounce notices.
   * `email schedule <time>` — Auto-schedules daily morning batch runs via Windows Task Scheduler (e.g. `email schedule 10:00`).
   * `scout help` — Show the command reference card.
 * **Inside a Job Thread:**
