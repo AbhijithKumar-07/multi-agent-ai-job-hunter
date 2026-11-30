@@ -692,6 +692,31 @@ export function getLocalDateString(d = new Date()) {
   }).format(dateObj);
 }
 
+// Helper: File and console logger for scheduler runs
+export function logScheduler(message) {
+  const timestamp = new Date().toISOString();
+  const logLine = `[${timestamp}] ${message}\n`;
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, 'scheduler.log'), logLine, 'utf8');
+  } catch {}
+  console.log(message);
+}
+
+// Helper: Wait for active internet connection (resilience against wake-from-sleep Wi-Fi delay)
+export async function waitForInternet(timeoutSec = 60) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutSec * 1000) {
+    try {
+      await dns.lookup('google.com');
+      return true;
+    } catch {
+      await sleep(3000);
+    }
+  }
+  return false;
+}
+
 // -------------------------------------------------------------
 // Daily Analytics Formatter (Clean Executive Summary)
 // -------------------------------------------------------------
@@ -750,15 +775,35 @@ export async function runBatch({ limit = 30, dryRun = false, isDailyRun = false 
   if (!manifest.dailyLogs) manifest.dailyLogs = {};
   const todayStr = getLocalDateString();
 
-  // If triggered by daily scheduler / logon catch-up, ensure we don't repeat today's quota
-  if (isDailyRun) {
-    const todayLog = manifest.dailyLogs[todayStr];
-    const todaySentFromLeads = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === todayStr).length;
-    const effectiveTodaySent = Math.max(todayLog?.sentCount || 0, todaySentFromLeads);
-    if (effectiveTodaySent >= limit) {
-      console.log(`\n✅ Today's scheduled batch (${effectiveTodaySent} emails) was already completed on ${todayStr}.`);
-      console.log(`   Next batch will automatically run tomorrow at 10:00 AM.\n`);
+  // 0. Network readiness guard (waits up to 60s for Wi-Fi to establish connection on lid-open/wake)
+  if (!dryRun) {
+    const hasNet = await waitForInternet(60);
+    if (!hasNet) {
+      logScheduler(`⚠️ [${todayStr}] Network unavailable after 60s wait. Aborting run cleanly; will resume on next wake/lid opening.`);
       return;
+    }
+  }
+
+  // If triggered by daily scheduler / lid-opening / logon catch-up:
+  // - Gated by Indian Standard Time (IST) date
+  // - Supports seamless mid-batch continuation: if the user closed their laptop after 12 emails,
+  //   opening the lid later sends only the remaining 18 emails to complete today's quota of 30!
+  if (isDailyRun) {
+    const todaySentFromLeads = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === todayStr).length;
+    const remainingForToday = limit - todaySentFromLeads;
+
+    if (remainingForToday <= 0) {
+      const msg = `✅ Today's scheduled batch (${todaySentFromLeads}/${limit} emails) was already 100% completed on ${todayStr}. Safe exit.`;
+      logScheduler(msg);
+      return;
+    }
+
+    if (todaySentFromLeads > 0) {
+      const msg = `🔄 Resuming Today's Batch (${todayStr}): ${todaySentFromLeads} emails were already sent earlier. Sending remaining ${remainingForToday} leads to finish daily quota of ${limit}...`;
+      logScheduler(msg);
+      limit = remainingForToday;
+    } else {
+      logScheduler(`🚀 Starting Today's Batch (${todayStr}): Target quota of ${limit} cold emails.`);
     }
   }
 
@@ -836,15 +881,16 @@ export async function runBatch({ limit = 30, dryRun = false, isDailyRun = false 
         dryRun: dryRun,
       });
 
-      lead.status = 'sent';
-      lead.sentAt = new Date().toISOString();
-      lead.updatedAt = new Date().toISOString();
-      lead.error = null;
+      if (!dryRun) {
+        lead.status = 'sent';
+        lead.sentAt = new Date().toISOString();
+        lead.updatedAt = new Date().toISOString();
+        lead.error = null;
+        manifest.lastRunAt = new Date().toISOString();
+        saveManifest(manifest);
+      }
       sentCount++;
       console.log(`✅ Sent!`);
-
-      manifest.lastRunAt = new Date().toISOString();
-      saveManifest(manifest);
 
       // Pacing delay (35 to 55s) between sends
       if (!dryRun && i < batch.length - 1) {

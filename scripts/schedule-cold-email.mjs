@@ -15,6 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const BATCH_SCRIPT = path.join(ROOT_DIR, 'scripts', 'cold-email-batch.mjs');
+const SILENT_VBS = path.join(ROOT_DIR, 'scripts', 'run-daily-silent.vbs');
 const TASK_NAME = 'JobHunterColdEmail';
 
 function getArgs() {
@@ -29,31 +30,50 @@ function getArgs() {
 }
 
 function registerTask(time) {
-  console.log(`\n⏰ Registering Windows Dual-Trigger Catch-Up Task: "${TASK_NAME}" at ${time}...`);
-  const nodeExe = process.execPath;
+  console.log(`\n⏰ Registering Indestructible Multi-Trigger Silent Task: "${TASK_NAME}" at ${time}...`);
 
-  // Use native PowerShell with Dual Triggers:
-  // 1. Daily at scheduled time (e.g. 10:00 AM)
-  // 2. At LogOn (Fires immediately whenever you open/turn on laptop, even if 10 AM was missed!)
-  // Guaranteed WorkingDirectory and battery/network resilience
+  // Bulletproof Task Scheduler setup with 4 triggers:
+  // 1. Daily morning schedule (e.g. 10:00 AM) with WakeToRun
+  // 2. Casual Lid Opening / Low Power State Return (Power-Troubleshooter Event ID 1)
+  // 3. Workstation Unlock / Lid Opening (ConsoleUnlock Session State)
+  // 4. User Logon & Missed-Run Catch-Up (StartWhenAvailable)
+  // Runs 100% silently in background via wscript (zero CMD/terminal popups)
   const psScript = `
-    $action = New-ScheduledTaskAction -Execute '${nodeExe}' -Argument '"${BATCH_SCRIPT}" --run-daily' -WorkingDirectory '${ROOT_DIR}'
+    $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '"${SILENT_VBS}"' -WorkingDirectory '${ROOT_DIR}'
+    
     $triggerDaily = New-ScheduledTaskTrigger -Daily -At '${time}'
     $triggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+
+    # Trigger on Casual Lid Opening / Resume from Sleep (Event ID 1)
+    $CimEventTrigger = Get-CimClass -ClassName MSFT_TaskEventTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+    $triggerWake = New-CimInstance -CimClass $CimEventTrigger -ClientOnly
+    $triggerWake.Subscription = '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name=''Microsoft-Windows-Power-Troubleshooter''] and (EventID=1)]]</Select></Query></QueryList>'
+    $triggerWake.Enabled = $true
+
+    # Trigger on Screen / Workstation Unlock (StateChange 8 = ConsoleUnlock)
+    $CimSessionTrigger = Get-CimClass -ClassName MSFT_TaskSessionStateChangeTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+    $triggerUnlock = New-CimInstance -CimClass $CimSessionTrigger -ClientOnly
+    $triggerUnlock.StateChange = 8
+    $triggerUnlock.UserId = $env:USERNAME
+    $triggerUnlock.Enabled = $true
+
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Hours 2) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5)
     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
-    Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger @($triggerDaily, $triggerLogon) -Settings $settings -Principal $principal -Force
+
+    Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger @($triggerDaily, $triggerLogon, $triggerWake, $triggerUnlock) -Settings $settings -Principal $principal -Force
   `;
 
   try {
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
     execSync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: 'utf8' });
-    console.log(`✅ Success: Registered "${TASK_NAME}" with Dual-Trigger Catch-Up:`);
-    console.log(`   1. Daily Trigger: Runs at ${time} every morning`);
-    console.log(`   2. Logon Catch-Up Trigger: Fires automatically whenever you wake/turn on your laptop!`);
-    console.log(`   3. Working Directory: ${ROOT_DIR}`);
-    console.log(`   4. Battery Support: Runs on battery or plugged in`);
-    console.log(`   5. Daily Quota Gate: Will never send twice on the same day.`);
+    console.log(`✅ Success: Registered "${TASK_NAME}" with 4-Layer Guaranteed Triggers:`);
+    console.log(`   1. Daily Trigger: Runs at ${time} every morning (WakeToRun enabled)`);
+    console.log(`   2. Casual Lid Opening Trigger: Fires when resuming from sleep (Power-Troubleshooter Event 1)`);
+    console.log(`   3. Workstation Unlock Trigger: Fires when opening laptop / unlocking console`);
+    console.log(`   4. Logon & Missed-Run Catch-Up: Catches up automatically if laptop was powered off`);
+    console.log(`   5. Zero Popups: Runs 100% silently in background via native wscript`);
+    console.log(`   6. Mid-Batch Resume: If lid is closed mid-batch, opening again finishes remaining emails`);
+    console.log(`   7. Battery & Wi-Fi Safe: Runs on battery or plugged in; Node waits for Wi-Fi reconnection`);
   } catch (err) {
     console.error(`❌ Failed to register task: ${err.message}`);
   }
