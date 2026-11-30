@@ -252,13 +252,17 @@ When the user provides an Excel sheet, CSV file, or public Google Sheets URL:
    - Ask the user: "Would you like me to dispatch today's first batch of 30 emails right now, or let the scheduler begin tomorrow at 10:00 AM?"
    - If the user approves ("yes", "send today's batch", "go ahead"), run:
      `node scripts/cold-email-batch.mjs --send`
-4. Multi-Day Automated Continuation & 100% Missed-Schedule Catchup:
+4. Multi-Day Automated Continuation, Mid-Batch Resume & Missed-Schedule Catchup:
    - The user NEVER needs to open Discord or remember row numbers everyday.
-   - Dual-Trigger Windows Task Scheduler:
-     * Trigger 1: Daily at 10:00 AM.
-     * Trigger 2: AtLogon (fires automatically whenever the laptop is turned on or awakened, even if 10:00 AM was missed!).
-     * Protected by Daily Quota Gate: Will never send duplicate batches on the same day.
-   - Pre-Send Validation: Verifies DNS MX records and Hunter.io before sending; dead mailboxes are automatically skipped.
+   - Indestructible 4-Trigger Windows Task Scheduler:
+     * Trigger 1: Daily at 10:00 AM with WakeToRun.
+     * Trigger 2: Casual Laptop Lid Opening / Resume from Sleep (`Microsoft-Windows-Power-Troubleshooter` Event ID 1).
+     * Trigger 3: Screen / Workstation Unlock (`ConsoleUnlock`).
+     * Trigger 4: Logon & Missed-Run Catch-Up (`StartWhenAvailable`).
+   - Seamless Mid-Batch Resume: If the laptop lid is closed mid-batch (e.g. after 12 emails), opening it again later calculates `30 - 12 = 18` and automatically finishes the remaining 18 emails. Once 30 are reached for the day, subsequent lid openings exit safely in 0.1s.
+   - 100% Silent Background Execution: Runs via native `wscript.exe` with `scripts/run-daily-silent.vbs` in hidden window mode (zero CMD/terminal popups).
+   - 60s Network Readiness Guard: When waking from sleep, waits up to 60s for Wi-Fi to reconnect before sending, permanently eliminating `0x8007042B` abort errors.
+   - Pre-Send Validation: Verifies DNS MX records and direct SMTP port 25 `RCPT TO` before sending; dead mailboxes are automatically skipped.
    - Post-Send Bounce Scanner: Automatically inspects Gmail inbox for Mail Delivery Subsystem 550 bounces and flags failed leads.
    - Once all leads are sent, the scheduled task unregisters itself automatically.
 
