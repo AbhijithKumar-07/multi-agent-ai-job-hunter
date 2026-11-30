@@ -47,8 +47,16 @@ flowchart LR
 * **Zero-Guesswork Name Extraction:** Automatically parses real human first names directly from email handles (`first.last`, `first_last`), strips numbers and tag handles (e.g. `abhijithcool` $\to$ `Abhijith`, `ankitcool685` $\to$ `Ankit`), splits concatenated surnames (`himanshusharma` $\to$ `Himanshu`), and cross-verifies against LinkedIn slugs to fix typos (`akrathi` $\to$ `Akrati`). Blacklists awkward handles (`Reach`, `Scrty`) and safely defaults to `"Hiring Team"`.
 * **Direct SMTP Pre-Send Verification (Zero Dead Mailboxes):** Connects directly to the recipient company's mail exchange on port 25 and verifies mailbox existence via `RCPT TO` prior to dispatching. If the mailbox is rejected (e.g. `550 Address rejected`), the email is instantly aborted and marked invalid.
 * **Automated IMAP Bounce Scanner:** Scans your Gmail inbox over TLS IMAP for `mailer-daemon@googlemail.com` notices and flags any dead mailboxes permanently in `data/campaign_manifest.json`.
-* **Dual-Trigger Windows Background Scheduler with Missed-Run Catch-Up:** Native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) with dual triggers (`Daily at 10:00 AM` + `AtLogOn`). If your laptop is closed or asleep at 10:00 AM, the task automatically catches up the moment you wake up or log in. Protected by an Indian Standard Time (IST) Daily Quota Gate so duplicate batches are never sent.
-* **Executive Daily Summary:** Clutter-free daily progress card with visual progress bars, batch completion status, and company tracking (`node scripts/cold-email-batch.mjs --daily-report`).
+* **Indestructible 4-Trigger Windows Scheduler (Lid Opening & Sleep Resume):** Native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) with 4 distinct trigger layers:
+  1. *Daily Morning Trigger:* 10:00 AM daily with ACPI `WakeToRun`.
+  2. *Casual Lid Opening Trigger:* Fires automatically when your laptop returns from sleep/low-power state (`Microsoft-Windows-Power-Troubleshooter` Event ID 1).
+  3. *Screen Unlock Trigger:* Fires whenever you unlock your workstation (`ConsoleUnlock`).
+  4. *Logon Catch-Up Trigger:* Catches up automatically if your laptop was completely powered off (`StartWhenAvailable`).
+* **Seamless Mid-Batch Continuation:** If you close your laptop lid in the middle of a batch (e.g. after sending 12 emails), opening it again later calculates $30 - 12 = 18$ and automatically finishes the remaining 18 emails to complete today's quota. Once 30 emails are reached for the day, subsequent lid openings exit safely in 0.1s.
+* **100% Silent Background Execution (Zero Popups):** Launches via native Windows `wscript.exe` running `scripts/run-daily-silent.vbs` with `SW_HIDE` mode. No black command prompt or terminal windows ever flash or pop up on your screen.
+* **60-Second Network Readiness Guard:** When waking from sleep, Node.js waits up to 60s for Wi-Fi to establish a working connection before validating and sending emails, eliminating `0x8007042B` abort errors permanently.
+* **Persistent File Logging:** Every background run, continuation event, and dispatch status is logged with IST timestamps to `data/scheduler.log`.
+* **Executive Daily Summary:** Clutter-free daily progress card with visual progress bars, batch completion status, and company tracking (`node scripts/cold-email-batch.mjs --daily-report` or `@email status`).
 
 ### 5. 💼 `@linkedin` (LinkedIn Outreach Specialist)
 * **Direct 1-Click Search Links:** Generates targeted LinkedIn search URLs without requiring scraping or LinkedIn API keys.
@@ -73,7 +81,8 @@ The repository contains modular, standalone Node.js ES modules:
 | `hunter.mjs` | `node scripts/hunter.mjs find --domain company.com --first John --last Doe` | Verifies corporate email addresses via Hunter.io with confidence scores. |
 | `make-pdf.mjs` | `node scripts/make-pdf.mjs jobs/<slug>/resume.tex` | Compiles authentic Overleaf LaTeX via standalone Tectonic engine in ~1.8s & verifies single-page fit. |
 | `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --send` | Ingests sheets, validates MX/SMTP, extracts verified names, sends safe batches with jitter, or reports daily summary (`--daily-report`). |
-| `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Dual-Trigger Windows Task Scheduler (10:00 AM + Logon catch-up) for set-and-forget morning outreach. |
+| `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Indestructible 4-Trigger Windows Task Scheduler (10 AM + Lid Opening/Wake + Unlock + Logon catch-up) for silent daily outreach. |
+| `run-daily-silent.vbs` | `wscript scripts/run-daily-silent.vbs` | Native Windows silent background runner (SW_HIDE) executing daily batches without any CMD/terminal window popup. |
 | `check-posting.mjs`| `node scripts/check-posting.mjs --url "<apply-url>"` | Validates if Greenhouse, Lever, or Ashby job postings are still active. |
 | `links.mjs` | `node scripts/links.mjs gmail --to "..." --subject "..." --body "..."` | Generates pre-filled 1-click Gmail compose links. |
 | `archive.mjs` | `node scripts/archive.mjs --olderThanDays 30` | Safely moves old job folders to `jobs_archive/` to keep your workspace clean. |
