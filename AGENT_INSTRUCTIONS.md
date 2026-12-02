@@ -261,8 +261,12 @@ When the user provides an Excel sheet, CSV file, or public Google Sheets URL:
      * Trigger 4: Logon & Missed-Run Catch-Up (`StartWhenAvailable`).
    - Seamless Mid-Batch Resume: If the laptop lid is closed mid-batch (e.g. after 12 emails), opening it again later calculates `30 - 12 = 18` and automatically finishes the remaining 18 emails. Once 30 are reached for the day, subsequent lid openings exit safely in 0.1s.
    - 100% Silent Background Execution: Runs via native `wscript.exe` with `scripts/run-daily-silent.vbs` in hidden window mode (zero CMD/terminal popups).
-   - 60s Network Readiness Guard: When waking from sleep, waits up to 60s for Wi-Fi to reconnect before sending, permanently eliminating `0x8007042B` abort errors.
-   - Pre-Send Validation: Verifies DNS MX records and direct SMTP port 25 `RCPT TO` before sending; dead mailboxes are automatically skipped.
+   - 60s Network Readiness Guard & Run Lock: When waking from sleep, waits up to 60s for Wi-Fi to reconnect before sending, and uses `data/batch.lock` to prevent concurrent trigger overlap.
+   - Strict Zero-Bounce Pre-Send Validation:
+     * Resilient DNS MX lookup (`1.1.1.1`/`8.8.8.8` and DoH fallback so transient Wi-Fi DNS errors never blacklist valid domains).
+     * Direct SMTP port 25 `RCPT TO` check paired with a random nonexistent catch-all control probe (`zz_verify_probe_...`).
+     * Multi-Provider API Cascade (`QUICKEMAILVERIFICATION_API_KEY`, `EMAILVALIDATION_API_KEY`, `ZEROBOUNCE_API_KEY`, `ABSTRACT_EMAIL_API_KEY`, `HUNTER_API_KEY`) for catch-all or port-25 blocked gateways.
+     * Proven invalid/disposable addresses (`550`, `NXDOMAIN`) are permanently skipped (`invalid`); unconfirmable catch-all addresses are safely held (`unverified`) instead of bouncing (`--allow-unverified` overrides; `--reverify` re-checks held leads).
    - Post-Send Bounce Scanner: Automatically inspects Gmail inbox for Mail Delivery Subsystem 550 bounces and flags failed leads.
    - Once all leads are sent, the scheduled task unregisters itself automatically.
 

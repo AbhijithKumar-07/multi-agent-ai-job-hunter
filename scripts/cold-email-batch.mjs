@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
+import net from 'node:net';
 import tls from 'node:tls';
 import nodemailer from 'nodemailer';
 import * as xlsx from 'xlsx';
@@ -256,98 +257,359 @@ export function extractCleanName(email, rawName = '', linkedinUrl = '') {
 }
 
 // -------------------------------------------------------------
-// Pre-Send Email Validation (Syntax, MX DNS, Direct SMTP RCPT TO, Hunter.io)
+// Pre-Send Email Validation (Resilient MX, Direct SMTP + Catch-All Probe, Multi-API Cascade)
 // -------------------------------------------------------------
-import net from 'node:net';
+const domainValidationCache = new Map();
+const providerQuotaState = {
+  quickEmailExhausted: false,
+  emailValidationExhausted: false,
+  zeroBounceExhausted: false,
+  abstractExhausted: false,
+  hunterExhausted: false,
+};
 
-export async function checkSmtpMailbox(email) {
+const DISPOSABLE_DOMAINS = new Set([
+  'mailinator.com', 'guerrillamail.com', '10minutemail.com', 'temp-mail.org',
+  'yopmail.com', 'throwawaymail.com', 'trashmail.com', 'sharklasers.com',
+]);
+
+/**
+ * Resolves MX records with public DNS (1.1.1.1 / 8.8.8.8) and DoH fallbacks
+ * so transient local Wi-Fi DNS errors never falsely blacklist real domains.
+ */
+export async function resolveMxResilient(domain) {
+  const cached = domainValidationCache.get(domain);
+  if (cached?.mxResult) return cached.mxResult;
+
+  const setCache = (res) => {
+    const prev = domainValidationCache.get(domain) || {};
+    domainValidationCache.set(domain, { ...prev, mxResult: res });
+    return res;
+  };
+
+  // 1. Primary system DNS lookup
   try {
-    const domain = email.split('@')[1];
-    const mxRecords = await dns.resolveMx(domain);
-    if (!mxRecords || mxRecords.length === 0) return { valid: false, reason: 'No MX records' };
-    mxRecords.sort((a, b) => a.priority - b.priority);
-    const host = mxRecords[0].exchange;
-
-    return new Promise((resolve) => {
-      const sock = net.createConnection(25, host);
-      sock.setTimeout(4000);
-      let step = 0;
-      sock.on('data', (d) => {
-        const msg = d.toString();
-        if (step === 0 && msg.startsWith('220')) {
-          step = 1;
-          sock.write('HELO gmail.com\r\n');
-        } else if (step === 1 && msg.startsWith('250')) {
-          step = 2;
-          sock.write('MAIL FROM:<abhiyandrapu1106@gmail.com>\r\n');
-        } else if (step === 2 && msg.startsWith('250')) {
-          step = 3;
-          sock.write(`RCPT TO:<${email}>\r\n`);
-        } else if (step === 3) {
-          if (msg.startsWith('250')) {
-            resolve({ valid: true });
-          } else if (/550|551|552|553|554|501|504/i.test(msg)) {
-            resolve({ valid: false, reason: `Mailbox rejected: ${msg.trim().slice(0, 80)}` });
-          } else {
-            // Neutral/ambiguous response
-            resolve({ valid: null });
-          }
-          sock.write('QUIT\r\n');
-          sock.end();
-        }
-      });
-      sock.on('error', () => resolve({ valid: null }));
-      sock.on('timeout', () => { sock.destroy(); resolve({ valid: null }); });
-    });
+    const records = await dns.resolveMx(domain);
+    if (records && records.length > 0) {
+      records.sort((a, b) => a.priority - b.priority);
+      return setCache({ exists: true, records });
+    }
+    return setCache({ exists: false, reason: `Domain ${domain} has no valid MX records` });
   } catch (err) {
-    return { valid: null };
+    // Only explicit NXDOMAIN/ENODATA might mean no MX; still cross-check DoH for safety
+    if (err.code !== 'ENOTFOUND' && err.code !== 'ENODATA') {
+      // Transient local resolver failure (ECONNREFUSED, ETIMEOUT, ESERVFAIL, etc.)
+      try {
+        const resolver = new dns.Resolver();
+        resolver.setServers(['1.1.1.1', '8.8.8.8']);
+        const records = await resolver.resolveMx(domain);
+        if (records && records.length > 0) {
+          records.sort((a, b) => a.priority - b.priority);
+          return setCache({ exists: true, records });
+        }
+      } catch {}
+    }
+  }
+
+  // 2. DNS-over-HTTPS (Google DNS) fallback
+  try {
+    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=MX`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.Status === 3) {
+        return setCache({ exists: false, reason: `Domain ${domain} does not exist (NXDOMAIN)` });
+      }
+      const answers = (data.Answer || []).filter(a => a.type === 15 && a.data);
+      if (answers.length > 0) {
+        const records = answers.map(a => {
+          const [prio, exch] = a.data.trim().split(/\s+/);
+          return { priority: Number(prio) || 10, exchange: (exch || '').replace(/\.$/, '') };
+        }).filter(r => r.exchange);
+        records.sort((a, b) => a.priority - b.priority);
+        if (records.length > 0) return setCache({ exists: true, records });
+      }
+      if (data.Status === 0) {
+        return setCache({ exists: false, reason: `Domain ${domain} has no MX mail servers` });
+      }
+    }
+  } catch {}
+
+  return { exists: null, networkError: true, reason: `Temporary DNS lookup failure for ${domain}` };
+}
+
+/**
+ * Probes a single MX host with RCPT TO for the target email AND a random
+ * nonexistent control email on the same domain to detect Catch-All servers.
+ */
+function probeMxHost(host, email, domain, knownCatchAll = null) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection(25, host);
+    sock.setTimeout(4500);
+    let step = 0;
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      try { sock.write('QUIT\r\n'); sock.end(); } catch {}
+      resolve(res);
+    };
+
+    sock.on('data', (d) => {
+      const msg = d.toString();
+      if (step === 0 && msg.startsWith('220')) {
+        step = 1;
+        sock.write('HELO mail.local\r\n');
+      } else if (step === 1 && /^250/m.test(msg)) {
+        step = 2;
+        sock.write(`MAIL FROM:<${CANDIDATE.email}>\r\n`);
+      } else if (step === 2 && /^250/m.test(msg)) {
+        step = 3;
+        sock.write(`RCPT TO:<${email}>\r\n`);
+      } else if (step === 3) {
+        if (/^(550|551|552|553|554|501|504)/m.test(msg)) {
+          finish({ smtpStatus: 'invalid', valid: false, reason: `Mailbox rejected: ${msg.trim().split('\n')[0].slice(0, 90)}` });
+        } else if (/^(250|251)/m.test(msg)) {
+          if (knownCatchAll === true) {
+            finish({ smtpStatus: 'catch_all', valid: true, catchAll: true });
+          } else if (knownCatchAll === false) {
+            finish({ smtpStatus: 'verified', valid: true, catchAll: false });
+          } else {
+            // Send control probe to verify domain is NOT catch-all
+            step = 4;
+            sock.write(`RCPT TO:<zz_verify_probe_948271@${domain}>\r\n`);
+          }
+        } else {
+          finish({ smtpStatus: 'ambiguous', valid: null, reason: msg.trim().slice(0, 80) });
+        }
+      } else if (step === 4) {
+        if (/^(550|551|552|553|554|501|504)/m.test(msg)) {
+          finish({ smtpStatus: 'verified', valid: true, catchAll: false });
+        } else if (/^(250|251)/m.test(msg)) {
+          finish({ smtpStatus: 'catch_all', valid: true, catchAll: true });
+        } else {
+          finish({ smtpStatus: 'ambiguous', valid: null });
+        }
+      }
+    });
+
+    sock.on('error', () => {
+      if (!settled) { settled = true; resolve({ smtpStatus: 'blocked', valid: null }); }
+    });
+    sock.on('timeout', () => {
+      if (!settled) { settled = true; sock.destroy(); resolve({ smtpStatus: 'blocked', valid: null }); }
+    });
+  });
+}
+
+export async function checkSmtpMailbox(email, preResolvedMx = null) {
+  try {
+    const domain = email.split('@')[1].toLowerCase();
+    const cached = domainValidationCache.get(domain) || {};
+    if (cached.smtpBlocked) {
+      return { smtpStatus: 'blocked', valid: null };
+    }
+
+    let mxRecords = preResolvedMx;
+    if (!mxRecords) {
+      const mxRes = await resolveMxResilient(domain);
+      if (!mxRes.exists) return { smtpStatus: mxRes.networkError ? 'blocked' : 'invalid', valid: mxRes.networkError ? null : false, reason: mxRes.reason };
+      mxRecords = mxRes.records;
+    }
+
+    const knownCatchAll = typeof cached.catchAll === 'boolean' ? cached.catchAll : null;
+    for (const mx of mxRecords.slice(0, 2)) {
+      const res = await probeMxHost(mx.exchange, email, domain, knownCatchAll);
+      if (res.smtpStatus === 'invalid') return res;
+      if (res.smtpStatus === 'verified' || res.smtpStatus === 'catch_all') {
+        domainValidationCache.set(domain, { ...domainValidationCache.get(domain), catchAll: res.catchAll });
+        return res;
+      }
+      if (res.smtpStatus === 'ambiguous') return res;
+    }
+
+    domainValidationCache.set(domain, { ...domainValidationCache.get(domain), smtpBlocked: true });
+    return { smtpStatus: 'blocked', valid: null };
+  } catch {
+    return { smtpStatus: 'blocked', valid: null };
   }
 }
 
-export async function validateEmailPreSend(email) {
-  const validRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-  if (!email || !validRegex.test(email)) {
-    return { valid: false, reason: 'Invalid email syntax format' };
+/**
+ * Queries configured verification APIs in fallback order when SMTP is catch-all or port-25 blocked.
+ */
+async function verifyViaExternalApis(email) {
+  // 1. QuickEmailVerification (100 free/day, no CC)
+  const qevKey = process.env.QUICKEMAILVERIFICATION_API_KEY;
+  if (qevKey && !providerQuotaState.quickEmailExhausted) {
+    try {
+      const res = await fetch(`https://api.quickemailverification.com/v1/verify?email=${encodeURIComponent(email)}&apikey=${qevKey}`, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 429 || res.status === 402 || res.status === 401) {
+        providerQuotaState.quickEmailExhausted = true;
+      } else if (res.ok) {
+        const data = await res.json();
+        if (String(data.success) === 'false') {
+          providerQuotaState.quickEmailExhausted = true;
+        } else if (data.result === 'invalid' || String(data.disposable) === 'true') {
+          return { decided: true, status: 'invalid', valid: false, reason: `QuickEmailVerification: ${data.reason || 'invalid'}` };
+        } else if (data.result === 'valid' && String(data.accept_all) !== 'true' && String(data.safe_to_send) === 'true') {
+          return { decided: true, status: 'verified', valid: true, method: 'quickemailverification' };
+        } else if (String(data.accept_all) === 'true' || data.result === 'unknown') {
+          return { decided: true, status: 'unverified', valid: false, reason: `QuickEmailVerification: Catch-all / unconfirmable (${data.reason || data.result})` };
+        }
+      }
+    } catch {}
   }
 
-  const domain = email.split('@')[1].toLowerCase();
-
-  // 1. Check DNS MX records
-  try {
-    const mxRecords = await dns.resolveMx(domain);
-    if (!mxRecords || mxRecords.length === 0) {
-      return { valid: false, reason: `Domain ${domain} has no valid MX records` };
-    }
-  } catch (err) {
-    return { valid: false, reason: `Domain ${domain} does not exist or has no mail servers (${err.code || err.message})` };
+  // 2. EmailValidation.io
+  const evKey = process.env.EMAILVALIDATION_API_KEY;
+  if (evKey && !providerQuotaState.emailValidationExhausted) {
+    try {
+      const res = await fetch(`https://api.emailvalidation.io/v1/info?email=${encodeURIComponent(email)}&apikey=${evKey}`, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 429 || res.status === 402) {
+        providerQuotaState.emailValidationExhausted = true;
+      } else if (res.ok) {
+        const data = await res.json();
+        if (data.state === 'undeliverable' || data.disposable) {
+          return { decided: true, status: 'invalid', valid: false, reason: `EmailValidation.io: ${data.reason || data.state}` };
+        }
+        if (data.state === 'deliverable' && !data.catch_all && data.smtp_check) {
+          return { decided: true, status: 'verified', valid: true, method: 'emailvalidation.io' };
+        }
+        if (data.catch_all || data.state === 'risky' || data.state === 'unknown') {
+          return { decided: true, status: 'unverified', valid: false, reason: `EmailValidation.io: ${data.state} (catch-all/unconfirmed)` };
+        }
+      }
+    } catch {}
   }
 
-  // 2. Direct SMTP RCPT TO check (instant mailbox existence verification)
-  const smtpCheck = await checkSmtpMailbox(email);
-  if (smtpCheck.valid === false) {
-    return { valid: false, reason: smtpCheck.reason || 'Address rejected by destination server (Mailbox not found)' };
+  // 3. ZeroBounce
+  const zbKey = process.env.ZEROBOUNCE_API_KEY;
+  if (zbKey && !providerQuotaState.zeroBounceExhausted) {
+    try {
+      const res = await fetch(`https://api.zerobounce.net/v2/validate?api_key=${zbKey}&email=${encodeURIComponent(email)}`, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 429 || res.status === 402) {
+        providerQuotaState.zeroBounceExhausted = true;
+      } else if (res.ok) {
+        const data = await res.json();
+        if (data.status === 'invalid' || data.status === 'spamtrap' || data.status === 'abuse' || data.status === 'do_not_mail') {
+          return { decided: true, status: 'invalid', valid: false, reason: `ZeroBounce: ${data.sub_status || data.status}` };
+        }
+        if (data.status === 'valid') {
+          return { decided: true, status: 'verified', valid: true, method: 'zerobounce' };
+        }
+        if (data.status === 'catch-all' || data.status === 'unknown') {
+          return { decided: true, status: 'unverified', valid: false, reason: `ZeroBounce: ${data.status} (unconfirmed)` };
+        }
+      }
+    } catch {}
   }
 
-  // 3. Hunter.io verification if API key is present
+  // 4. AbstractAPI
+  const absKey = process.env.ABSTRACT_EMAIL_API_KEY;
+  if (absKey && !providerQuotaState.abstractExhausted) {
+    try {
+      const res = await fetch(`https://emailvalidation.abstractapi.com/v1/?api_key=${absKey}&email=${encodeURIComponent(email)}`, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 429 || res.status === 402) {
+        providerQuotaState.abstractExhausted = true;
+      } else if (res.ok) {
+        const data = await res.json();
+        if (data.deliverability === 'UNDELIVERABLE' || data.is_disposable_email?.value) {
+          return { decided: true, status: 'invalid', valid: false, reason: `AbstractAPI: ${data.deliverability}` };
+        }
+        if (data.deliverability === 'DELIVERABLE' && !data.is_catchall_email?.value && data.is_smtp_valid?.value) {
+          return { decided: true, status: 'verified', valid: true, method: 'abstractapi' };
+        }
+        return { decided: true, status: 'unverified', valid: false, reason: `AbstractAPI: ${data.deliverability} (catch-all/unconfirmed)` };
+      }
+    } catch {}
+  }
+
+  // 5. Hunter.io
   const hunterKey = process.env.HUNTER_API_KEY;
-  if (hunterKey) {
+  if (hunterKey && !providerQuotaState.hunterExhausted) {
     try {
       const url = `https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${hunterKey}`;
-      const res = await fetch(url);
-      if (res.ok) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.status === 429 || res.status === 402) {
+        providerQuotaState.hunterExhausted = true;
+      } else if (res.ok) {
         const json = await res.json();
         const status = json?.data?.status;
         const result = json?.data?.result;
         if (status === 'invalid' || result === 'undeliverable') {
-          return { valid: false, reason: `Hunter.io: Undeliverable mailbox (${status || result})` };
+          return { decided: true, status: 'invalid', valid: false, reason: `Hunter.io: Undeliverable mailbox (${status || result})` };
+        }
+        if (status === 'valid' && result === 'deliverable') {
+          return { decided: true, status: 'verified', valid: true, method: 'hunter.io' };
+        }
+        if (status === 'accept_all' || result === 'risky' || status === 'unknown') {
+          return { decided: true, status: 'unverified', valid: false, reason: `Hunter.io: ${status || result} (catch-all/unconfirmed)` };
         }
       }
-    } catch {
-      // Do not block if Hunter rate limit or network glitch occurs
-    }
+    } catch {}
   }
 
-  return { valid: true };
+  return { decided: false };
+}
+
+export async function validateEmailPreSend(email, options = {}) {
+  const { allowUnverified = false } = options;
+  const validRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!email || !validRegex.test(email)) {
+    return { valid: false, status: 'invalid', reason: 'Invalid email syntax format' };
+  }
+
+  const domain = email.split('@')[1].toLowerCase();
+  if (DISPOSABLE_DOMAINS.has(domain)) {
+    return { valid: false, status: 'invalid', reason: `Disposable domain ${domain} is not allowed` };
+  }
+
+  // 1. Resilient DNS MX Lookup
+  const mxRes = await resolveMxResilient(domain);
+  if (mxRes.networkError) {
+    return { valid: false, status: 'network_error', reason: mxRes.reason };
+  }
+  if (!mxRes.exists) {
+    return { valid: false, status: 'invalid', reason: mxRes.reason };
+  }
+
+  // 2. Direct SMTP Check with Catch-All Detection
+  const smtpCheck = await checkSmtpMailbox(email, mxRes.records);
+  if (smtpCheck.smtpStatus === 'invalid') {
+    return { valid: false, status: 'invalid', reason: smtpCheck.reason || 'Address rejected by destination server (Mailbox not found)' };
+  }
+  if (smtpCheck.smtpStatus === 'verified') {
+    return { valid: true, status: 'verified', method: 'smtp_strict' };
+  }
+
+  // 3. Domain is Catch-All (e.g. stripe.com, uber.com) or Port-25 Blocked (e.g. visa.com, servicenow.com)
+  // Query external verification APIs before making a send decision
+  const apiRes = await verifyViaExternalApis(email);
+  if (apiRes.decided) {
+    if (apiRes.status === 'invalid') {
+      return { valid: false, status: 'invalid', reason: apiRes.reason };
+    }
+    if (apiRes.status === 'verified') {
+      return { valid: true, status: 'verified', method: apiRes.method };
+    }
+    // apiRes.status === 'unverified' (e.g., confirmed catch-all)
+    if (allowUnverified) {
+      return { valid: true, status: 'unverified', reason: apiRes.reason };
+    }
+    return { valid: false, status: 'unverified', reason: apiRes.reason };
+  }
+
+  // No API confirmed deliverability (API quota exhausted or not configured)
+  const fallbackReason = smtpCheck.smtpStatus === 'catch_all'
+    ? 'Catch-all server (cannot confirm mailbox via SMTP; verification API unavailable/exhausted)'
+    : 'Corporate firewall blocked Port 25 SMTP check (verification API unavailable/exhausted)';
+
+  if (allowUnverified) {
+    return { valid: true, status: 'unverified', reason: fallbackReason };
+  }
+  return { valid: false, status: 'unverified', reason: fallbackReason };
 }
 
 // -------------------------------------------------------------
@@ -408,15 +670,15 @@ export async function scanGmailBounces() {
           return;
         }
 
-        // Fetch recent bounce notices (last 25)
-        const recent = msgIds.slice(-25).join(',');
-        socket.write(`a4 FETCH ${recent} (BODY.PEEK[TEXT]<0.1500>)\r\n`);
+        // Fetch recent bounce notices (last 60)
+        const recent = msgIds.slice(-60).join(',');
+        socket.write(`a4 FETCH ${recent} (BODY.PEEK[TEXT]<0.2000>)\r\n`);
         return;
       }
 
       if (searchDone && (buffer.includes('a4 OK') || buffer.includes('FETCH (BODY'))) {
-        // Extract bounced addresses
-        // Regex matches: "Your message wasn't delivered to <email> because the address couldn't be found"
+        // Unfold MIME quoted-printable soft line breaks before regex matching
+        const normalized = buffer.replace(/=\r?\n/g, '');
         const regexes = [
           /Your message wasn't delivered to\s+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi,
           /The following address\(es\) failed:\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi,
@@ -425,7 +687,7 @@ export async function scanGmailBounces() {
 
         for (const reg of regexes) {
           let m;
-          while ((m = reg.exec(buffer)) !== null) {
+          while ((m = reg.exec(normalized)) !== null) {
             const raw = m[1].toLowerCase();
             if (raw && !bouncedEmails.includes(raw) && raw !== user.toLowerCase()) {
               bouncedEmails.push(raw);
@@ -727,6 +989,7 @@ export function formatDailyAnalytics(manifest, targetDateStr = null) {
   // Filter leads touched on this date in local time
   const sentToday = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === dateStr);
   const invalidTotal = manifest.leads.filter(l => l.status === 'invalid' || l.status === 'bounced').length;
+  const unverifiedTotal = manifest.leads.filter(l => l.status === 'unverified').length;
 
   // Overall totals
   const totalSent = manifest.leads.filter(l => l.status === 'sent').length;
@@ -748,195 +1011,306 @@ export function formatDailyAnalytics(manifest, targetDateStr = null) {
   msg += `───────────────────────────────────────\n`;
   msg += `🎯 **Today's Batch:** ${todayBatchStatus}\n`;
   msg += `🏢 **Companies Reached Today:** ${companiesToday.length > 0 ? companiesToday.join(', ') : 'None yet'}\n`;
-  msg += `🛡️ **Dead Mailboxes Filtered:** ${invalidTotal} addresses permanently skipped\n`;
-  msg += `───────────────────────────────────────\n`;
+  msg += `🛡️ **Dead Mailboxes Blocked:** ${invalidTotal} invalid skipped`;
+  if (unverifiedTotal > 0) {
+    msg += ` | ⏸️ ${unverifiedTotal} unverified held (catch-all/firewalled)`;
+  }
+  msg += `\n───────────────────────────────────────\n`;
   msg += `📈 **Overall Campaign:** [${progressBar}] ${progressPercent}%\n`;
   msg += `• Sent: **${totalSent}** | Pending: **${totalPending}** | Total Leads: **${manifest.leads.length}**\n`;
+  if (unverifiedTotal > 0 && providerQuotaState.hunterExhausted) {
+    msg += `⚠️ **Verification Quota Notice:** Hunter.io limit reached (429). Add \`QUICKEMAILVERIFICATION_API_KEY\` (100 free/day) to \`.env\` to verify & send held leads.\n`;
+  }
   msg += `───────────────────────────────────────\n`;
   msg += totalPending > 0
     ? (sentToday.length >= dailyLimit
         ? `⏰ **Next Scheduled Batch:** Tomorrow at 10:00 AM\n`
         : `💡 **Next Step:** To send today's remaining ${remainingToday} emails, type \`@email send now\``)
-    : `🎉 **Campaign Complete!** All leads processed.`;
+    : (unverifiedTotal > 0
+        ? `⏸️ **Pending Verification:** ${unverifiedTotal} catch-all/firewalled leads held safely to prevent 550 bounces.`
+        : `🎉 **Campaign Complete!** All leads processed.`);
 
   return msg;
 }
 
 // -------------------------------------------------------------
+// Concurrent Run Lock Guard
+// -------------------------------------------------------------
+const LOCK_PATH = path.join(DATA_DIR, 'batch.lock');
+
+function isPidAlive(pid) {
+  if (!pid || Number.isNaN(Number(pid))) return false;
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function acquireBatchLock() {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(LOCK_PATH, 'wx');
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+      fs.closeSync(fd);
+      return true;
+    } catch {
+      try {
+        const raw = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
+        const ageMs = Date.now() - (raw.startedAt || 0);
+        if (!isPidAlive(raw.pid) || ageMs > 45 * 60 * 1000) {
+          fs.unlinkSync(LOCK_PATH);
+          continue;
+        }
+      } catch {
+        try { fs.unlinkSync(LOCK_PATH); } catch {}
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+function releaseBatchLock() {
+  try {
+    if (fs.existsSync(LOCK_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
+      if (raw.pid === process.pid) fs.unlinkSync(LOCK_PATH);
+    }
+  } catch {}
+}
+
+// -------------------------------------------------------------
 // Batch Dispatch Runner
 // -------------------------------------------------------------
-export async function runBatch({ limit = 30, dryRun = false, isDailyRun = false }) {
-  const manifest = loadManifest();
-  if (!manifest) {
-    console.error('❌ No active campaign found. Initialize one first with: node scripts/cold-email-batch.mjs --init <file_or_url>');
-    process.exit(1);
-  }
-
-  if (!manifest.dailyLogs) manifest.dailyLogs = {};
-  const todayStr = getLocalDateString();
-
-  // 0. Network readiness guard (waits up to 60s for Wi-Fi to establish connection on lid-open/wake)
-  if (!dryRun) {
-    const hasNet = await waitForInternet(60);
-    if (!hasNet) {
-      logScheduler(`⚠️ [${todayStr}] Network unavailable after 60s wait. Aborting run cleanly; will resume on next wake/lid opening.`);
-      return;
-    }
-  }
-
-  // If triggered by daily scheduler / lid-opening / logon catch-up:
-  // - Gated by Indian Standard Time (IST) date
-  // - Supports seamless mid-batch continuation: if the user closed their laptop after 12 emails,
-  //   opening the lid later sends only the remaining 18 emails to complete today's quota of 30!
-  if (isDailyRun) {
-    const todaySentFromLeads = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === todayStr).length;
-    const remainingForToday = limit - todaySentFromLeads;
-
-    if (remainingForToday <= 0) {
-      const msg = `✅ Today's scheduled batch (${todaySentFromLeads}/${limit} emails) was already 100% completed on ${todayStr}. Safe exit.`;
-      logScheduler(msg);
-      return;
-    }
-
-    if (todaySentFromLeads > 0) {
-      const msg = `🔄 Resuming Today's Batch (${todayStr}): ${todaySentFromLeads} emails were already sent earlier. Sending remaining ${remainingForToday} leads to finish daily quota of ${limit}...`;
-      logScheduler(msg);
-      limit = remainingForToday;
-    } else {
-      logScheduler(`🚀 Starting Today's Batch (${todayStr}): Target quota of ${limit} cold emails.`);
-    }
-  }
-
-  // 1. Scan for any bounced emails in Gmail inbox first
-  if (!dryRun) {
-    console.log('🔍 Scanning Gmail for bounce notices (Mailer-Daemon)...');
-    try {
-      const bouncedList = await scanGmailBounces();
-      if (bouncedList.length > 0) {
-        let updatedBounces = 0;
-        bouncedList.forEach(bEmail => {
-          const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
-          if (match && match.status !== 'invalid' && match.status !== 'bounced') {
-            match.status = 'invalid';
-            match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
-            match.updatedAt = new Date().toISOString();
-            updatedBounces++;
-          }
-        });
-        if (updatedBounces > 0) {
-          saveManifest(manifest);
-          console.log(`   ⚠️ Found & marked ${updatedBounces} bounced emails as invalid.`);
-        }
-      }
-    } catch (err) {
-      console.warn(`   IMAP scan notice: ${err.message}`);
-    }
-  }
-
-  const pendingLeads = manifest.leads.filter(l => l.status === 'pending');
-  if (pendingLeads.length === 0) {
-    console.log('🎉 Campaign Complete! All leads in this spreadsheet have been processed.');
-    await notifyDiscord(`🎉 **Campaign Complete!** All ${manifest.leads.length} leads in campaign "${manifest.campaignId}" have been successfully processed.`);
+export async function runBatch({ limit = 30, dryRun = false, isDailyRun = false, allowUnverified = false, reverify = false }) {
+  if (!dryRun && !acquireBatchLock()) {
+    logScheduler(`⏳ Another batch process is already running concurrently. Safe exit.`);
     return;
   }
 
-  const batch = pendingLeads.slice(0, limit);
-  console.log(`\n======================================================`);
-  console.log(`🚀 Starting Cold Email Batch (${batch.length} leads) | DryRun: ${dryRun}`);
-  console.log(`   Total Leads: ${manifest.leads.length} | Sent so far: ${manifest.leads.filter(l => l.status === 'sent').length} | Pending: ${pendingLeads.length}`);
-  console.log(`======================================================\n`);
-
-  let transporter = null;
-  if (!dryRun) {
-    transporter = createTransporter();
-  }
-
-  let sentCount = 0;
-  let invalidCount = 0;
-  let failCount = 0;
-
-  for (let i = 0; i < batch.length; i++) {
-    const lead = batch[i];
-    const progress = `[${i + 1}/${batch.length}]`;
-
-    // Pre-send validation (DNS MX check & Hunter.io)
-    process.stdout.write(`${progress} Validating & Sending to ${lead.name} (${lead.email}) at ${lead.company}... `);
-    const check = await validateEmailPreSend(lead.email);
-    if (!check.valid) {
-      lead.status = 'invalid';
-      lead.error = check.reason;
-      lead.updatedAt = new Date().toISOString();
-      invalidCount++;
-      saveManifest(manifest);
-      console.log(`❌ SKIPPED (${check.reason})`);
-      continue;
+  try {
+    const manifest = loadManifest();
+    if (!manifest) {
+      console.error('❌ No active campaign found. Initialize one first with: node scripts/cold-email-batch.mjs --init <file_or_url>');
+      process.exit(1);
     }
 
-    try {
-      const result = await sendColdEmail({
-        to: lead.email,
-        name: lead.name,
-        company: lead.company,
-        transporter: transporter,
-        dryRun: dryRun,
-      });
+    if (!manifest.dailyLogs) manifest.dailyLogs = {};
+    const todayStr = getLocalDateString();
 
-      if (!dryRun) {
-        lead.status = 'sent';
-        lead.sentAt = new Date().toISOString();
-        lead.updatedAt = new Date().toISOString();
-        lead.error = null;
-        manifest.lastRunAt = new Date().toISOString();
-        saveManifest(manifest);
+    // 0. Network readiness guard (waits up to 60s for Wi-Fi to establish connection on lid-open/wake)
+    if (!dryRun) {
+      const hasNet = await waitForInternet(60);
+      if (!hasNet) {
+        logScheduler(`⚠️ [${todayStr}] Network unavailable after 60s wait. Aborting run cleanly; will resume on next wake/lid opening.`);
+        return;
       }
-      sentCount++;
-      console.log(`✅ Sent!`);
-
-      // Pacing delay (35 to 55s) between sends
-      if (!dryRun && i < batch.length - 1) {
-        const delaySec = Math.floor(Math.random() * (55 - 35 + 1)) + 35;
-        console.log(`   ⏳ Pacing delay: waiting ${delaySec}s before next email...`);
-        await sleep(delaySec * 1000);
-      }
-    } catch (err) {
-      lead.status = 'failed';
-      lead.error = err.message;
-      lead.updatedAt = new Date().toISOString();
-      failCount++;
-      console.log(`❌ Failed: ${err.message}`);
-      saveManifest(manifest);
     }
-  }
 
-  // 2. Post-batch scan for immediate bounces
-  if (!dryRun && sentCount > 0) {
-    console.log('🔍 Checking for immediate delivery bounces...');
-    try {
-      const bouncedList = await scanGmailBounces();
-      bouncedList.forEach(bEmail => {
-        const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
-        if (match && match.status === 'sent') {
-          match.status = 'invalid';
-          match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
-          match.updatedAt = new Date().toISOString();
+    // Optional reverify mode OR auto-reverify if an alternative verification API key is configured
+    const hasAltVerifier = Boolean(
+      process.env.QUICKEMAILVERIFICATION_API_KEY ||
+      process.env.EMAILVALIDATION_API_KEY ||
+      process.env.ZEROBOUNCE_API_KEY ||
+      process.env.ABSTRACT_EMAIL_API_KEY
+    );
+    const hasPending = manifest.leads.some(l => l.status === 'pending');
+    if (reverify || (!hasPending && hasAltVerifier && manifest.leads.some(l => l.status === 'unverified'))) {
+      let moved = 0;
+      manifest.leads.forEach(l => {
+        if (l.status === 'unverified') {
+          l.status = 'pending';
+          l.error = null;
+          moved++;
         }
       });
+      if (moved > 0) {
+        saveManifest(manifest);
+        console.log(`🔄 Re-queued ${moved} previously unverified leads for verification.`);
+      }
+    }
+
+    // If triggered by daily scheduler / lid-opening / logon catch-up:
+    if (isDailyRun) {
+      const todaySentFromLeads = manifest.leads.filter(l => l.status === 'sent' && l.sentAt && getLocalDateString(l.sentAt) === todayStr).length;
+      const remainingForToday = limit - todaySentFromLeads;
+
+      if (remainingForToday <= 0) {
+        const msg = `✅ Today's scheduled batch (${todaySentFromLeads}/${limit} emails) was already 100% completed on ${todayStr}. Safe exit.`;
+        logScheduler(msg);
+        return;
+      }
+
+      if (todaySentFromLeads > 0) {
+        const msg = `🔄 Resuming Today's Batch (${todayStr}): ${todaySentFromLeads} emails were already sent earlier. Sending remaining ${remainingForToday} leads to finish daily quota of ${limit}...`;
+        logScheduler(msg);
+        limit = remainingForToday;
+      } else {
+        logScheduler(`🚀 Starting Today's Batch (${todayStr}): Target quota of ${limit} cold emails.`);
+      }
+    }
+
+    // 1. Scan for any bounced emails in Gmail inbox first
+    if (!dryRun) {
+      console.log('🔍 Scanning Gmail for bounce notices (Mailer-Daemon)...');
+      try {
+        const bouncedList = await scanGmailBounces();
+        if (bouncedList.length > 0) {
+          let updatedBounces = 0;
+          bouncedList.forEach(bEmail => {
+            const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
+            if (match && match.status !== 'invalid' && match.status !== 'bounced') {
+              match.status = 'invalid';
+              match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
+              match.updatedAt = new Date().toISOString();
+              updatedBounces++;
+            }
+          });
+          if (updatedBounces > 0) {
+            saveManifest(manifest);
+            console.log(`   ⚠️ Found & marked ${updatedBounces} bounced emails as invalid.`);
+          }
+        }
+      } catch (err) {
+        console.warn(`   IMAP scan notice: ${err.message}`);
+      }
+    }
+
+    const pendingLeads = manifest.leads.filter(l => l.status === 'pending');
+    if (pendingLeads.length === 0) {
+      console.log('🎉 No pending leads left to process.');
+      return;
+    }
+
+    console.log(`\n======================================================`);
+    console.log(`🚀 Starting Cold Email Batch (Target sends: up to ${limit} | Pending queue: ${pendingLeads.length}) | DryRun: ${dryRun}`);
+    console.log(`   Total Leads: ${manifest.leads.length} | Sent so far: ${manifest.leads.filter(l => l.status === 'sent').length}`);
+    console.log(`======================================================\n`);
+
+    let transporter = null;
+    if (!dryRun) {
+      transporter = createTransporter();
+    }
+
+    let sentCount = 0;
+    let invalidCount = 0;
+    let unverifiedCount = 0;
+    let failCount = 0;
+
+    for (let i = 0; i < pendingLeads.length && sentCount < limit; i++) {
+      const lead = pendingLeads[i];
+      const progress = `[Sent ${sentCount}/${limit} | Queue ${i + 1}/${pendingLeads.length}]`;
+
+      process.stdout.write(`${progress} Validating & Sending to ${lead.name} (${lead.email}) at ${lead.company}... `);
+      const check = await validateEmailPreSend(lead.email, { allowUnverified });
+
+      if (!check.valid) {
+        if (check.status === 'network_error') {
+          console.log(`⚠️ DEFERRED (${check.reason})`);
+          continue;
+        }
+        if (check.status === 'unverified') {
+          if (!dryRun) {
+            lead.status = 'unverified';
+            lead.error = check.reason;
+            lead.updatedAt = new Date().toISOString();
+            saveManifest(manifest);
+          }
+          unverifiedCount++;
+          console.log(`⏸️ HELD (${check.reason})`);
+          continue;
+        }
+        // Explicitly invalid / nonexistent mailbox
+        if (!dryRun) {
+          lead.status = 'invalid';
+          lead.error = check.reason;
+          lead.updatedAt = new Date().toISOString();
+          saveManifest(manifest);
+        }
+        invalidCount++;
+        console.log(`❌ BLOCKED (${check.reason})`);
+        continue;
+      }
+
+      try {
+        await sendColdEmail({
+          to: lead.email,
+          name: lead.name,
+          company: lead.company,
+          transporter: transporter,
+          dryRun: dryRun,
+        });
+
+        if (!dryRun) {
+          lead.status = 'sent';
+          lead.sentAt = new Date().toISOString();
+          lead.updatedAt = new Date().toISOString();
+          lead.error = null;
+          manifest.lastRunAt = new Date().toISOString();
+          saveManifest(manifest);
+        }
+        sentCount++;
+        console.log(`✅ Sent! (${check.method || check.status})`);
+
+        // Pacing delay (35 to 55s) between sends
+        if (!dryRun && sentCount < limit && i < pendingLeads.length - 1) {
+          const delaySec = Math.floor(Math.random() * (55 - 35 + 1)) + 35;
+          console.log(`   ⏳ Pacing delay: waiting ${delaySec}s before next email...`);
+          await sleep(delaySec * 1000);
+        }
+      } catch (err) {
+        if (!dryRun) {
+          lead.status = 'failed';
+          lead.error = err.message;
+          lead.updatedAt = new Date().toISOString();
+          saveManifest(manifest);
+        }
+        failCount++;
+        console.log(`❌ Failed: ${err.message}`);
+      }
+    }
+
+    // 2. Post-batch scan for immediate bounces
+    if (!dryRun && sentCount > 0) {
+      console.log('🔍 Checking for immediate delivery bounces...');
+      try {
+        const bouncedList = await scanGmailBounces();
+        bouncedList.forEach(bEmail => {
+          const match = manifest.leads.find(l => l.email.toLowerCase() === bEmail.toLowerCase());
+          if (match && match.status === 'sent') {
+            match.status = 'invalid';
+            match.error = '550 Address rejected (Address not found / Mailbox unavailable)';
+            match.updatedAt = new Date().toISOString();
+          }
+        });
+        saveManifest(manifest);
+      } catch {}
+    }
+
+    // Save daily log
+    if (!dryRun) {
+      manifest.dailyLogs[todayStr] = {
+        sentCount: (manifest.dailyLogs[todayStr]?.sentCount || 0) + sentCount,
+        invalidCount: (manifest.dailyLogs[todayStr]?.invalidCount || 0) + invalidCount,
+        unverifiedCount: (manifest.dailyLogs[todayStr]?.unverifiedCount || 0) + unverifiedCount,
+        completedAt: new Date().toISOString(),
+      };
       saveManifest(manifest);
-    } catch {}
+    }
+
+    const analyticsReport = formatDailyAnalytics(manifest, todayStr);
+    console.log(`\n${analyticsReport}\n`);
+
+    if (!dryRun) {
+      await notifyDiscord(analyticsReport);
+    }
+  } finally {
+    if (!dryRun) releaseBatchLock();
   }
-
-  // Save daily log
-  manifest.dailyLogs[todayStr] = {
-    sentCount: (manifest.dailyLogs[todayStr]?.sentCount || 0) + sentCount,
-    invalidCount: (manifest.dailyLogs[todayStr]?.invalidCount || 0) + invalidCount,
-    completedAt: new Date().toISOString(),
-  };
-  saveManifest(manifest);
-
-  const analyticsReport = formatDailyAnalytics(manifest, todayStr);
-  console.log(`\n${analyticsReport}\n`);
-
-  await notifyDiscord(analyticsReport);
 }
 
 // -------------------------------------------------------------
@@ -950,14 +1324,29 @@ async function main() {
 Job Hunter Batch Cold Email Specialist
 Usage:
   node scripts/cold-email-batch.mjs --init <file_path_or_google_sheet_url> [--limit <N>]
-  node scripts/cold-email-batch.mjs --send [--limit <N>] [--dry-run]
+  node scripts/cold-email-batch.mjs --send [--limit <N>] [--dry-run] [--allow-unverified] [--reverify]
   node scripts/cold-email-batch.mjs --run-daily
   node scripts/cold-email-batch.mjs --status
   node scripts/cold-email-batch.mjs --daily-report
   node scripts/cold-email-batch.mjs --scan-bounces
-  node scripts/cold-email-batch.mjs --single <email> [--company <Name>] [--name <Name>] [--dry-run]
+  node scripts/cold-email-batch.mjs --verify <email>
+  node scripts/cold-email-batch.mjs --single <email> [--company <Name>] [--name <Name>] [--dry-run] [--allow-unverified]
     `);
     process.exit(0);
+  }
+
+  // VERIFY DIAGNOSTIC
+  if (args.includes('--verify')) {
+    const emailIdx = args.indexOf('--verify') + 1;
+    const targetEmail = args[emailIdx];
+    if (!targetEmail) {
+      console.error('Error: Please provide an email address after --verify');
+      process.exit(1);
+    }
+    const allowUnverified = args.includes('--allow-unverified');
+    const res = await validateEmailPreSend(targetEmail, { allowUnverified });
+    console.log(JSON.stringify({ email: targetEmail, ...res }, null, 2));
+    return;
   }
 
   // STATUS & DAILY REPORT
@@ -1189,7 +1578,9 @@ Usage:
     }
     const dryRun = args.includes('--dry-run');
     const isDailyRun = args.includes('--run-daily');
-    await runBatch({ limit, dryRun, isDailyRun });
+    const allowUnverified = args.includes('--allow-unverified');
+    const reverify = args.includes('--reverify');
+    await runBatch({ limit, dryRun, isDailyRun, allowUnverified, reverify });
     return;
   }
 }

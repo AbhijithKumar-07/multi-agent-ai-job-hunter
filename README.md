@@ -45,8 +45,13 @@ flowchart LR
 * **Always Attaches Base Resume:** Automatically attaches the candidate's verified base PDF resume (`assets/AbhijithKumar_Resume.pdf`) compiled directly from the master LaTeX template.
 * **Automated Batch Cold Email Campaigns:** Ingests local spreadsheets (`.xlsx`, `.xls`, `.csv`) or public Google Sheets URLs with robust schema auto-detection, grouping contacts by company.
 * **Zero-Guesswork Name Extraction:** Automatically parses real human first names directly from email handles (`first.last`, `first_last`), strips numbers and tag handles (e.g. `abhijithcool` $\to$ `Abhijith`, `ankitcool685` $\to$ `Ankit`), splits concatenated surnames (`himanshusharma` $\to$ `Himanshu`), and cross-verifies against LinkedIn slugs to fix typos (`akrathi` $\to$ `Akrati`). Blacklists awkward handles (`Reach`, `Scrty`) and safely defaults to `"Hiring Team"`.
-* **Direct SMTP Pre-Send Verification (Zero Dead Mailboxes):** Connects directly to the recipient company's mail exchange on port 25 and verifies mailbox existence via `RCPT TO` prior to dispatching. If the mailbox is rejected (e.g. `550 Address rejected`), the email is instantly aborted and marked invalid.
-* **Automated IMAP Bounce Scanner:** Scans your Gmail inbox over TLS IMAP for `mailer-daemon@googlemail.com` notices and flags any dead mailboxes permanently in `data/campaign_manifest.json`.
+* **Strict Zero-Bounce Pre-Send Verification (Catch-All Probe + Multi-API Cascade):**
+  * **Resilient DNS MX Check:** Resolves domain MX records with automatic `1.1.1.1`/`8.8.8.8` and Google DoH (`dns.google`) fallbacks so temporary Wi-Fi hiccups never falsely blacklist real domains.
+  * **Direct SMTP + Catch-All Control Probe:** Connects on port 25 to test `RCPT TO` on both the target email and a random nonexistent probe (`zz_verify_probe_...@domain`). Domains that accept everything (Catch-All) or firewall port 25 are escalated to verification APIs instead of guessing.
+  * **Multi-Provider Verification API Cascade:** Automatically verifies escalated domains via `QUICKEMAILVERIFICATION_API_KEY` (100 free/day), `EMAILVALIDATION_API_KEY`, `ZEROBOUNCE_API_KEY`, `ABSTRACT_EMAIL_API_KEY`, or `HUNTER_API_KEY`.
+  * **Strict Hold vs Block:** Proven dead/disposable mailboxes (`550`, `NXDOMAIN`) are permanently blocked (`invalid`), while unconfirmable catch-all/firewalled mailboxes are safely held (`unverified`) rather than risking `"Address not found"` bounces.
+* **Concurrent Run Lock (`data/batch.lock`):** Prevents simultaneous Task Scheduler triggers from running overlapping batches.
+* **Automated IMAP Bounce Scanner:** Scans your Gmail inbox over TLS IMAP for `mailer-daemon@googlemail.com` notices (with quoted-printable unfolding) and flags any dead mailboxes permanently in `data/campaign_manifest.json`.
 * **Indestructible 4-Trigger Windows Scheduler (Lid Opening & Sleep Resume):** Native Windows Task Scheduler integration (`scripts/schedule-cold-email.mjs`) with 4 distinct trigger layers:
   1. *Daily Morning Trigger:* 10:00 AM daily with ACPI `WakeToRun`.
   2. *Casual Lid Opening Trigger:* Fires automatically when your laptop returns from sleep/low-power state (`Microsoft-Windows-Power-Troubleshooter` Event ID 1).
@@ -80,7 +85,7 @@ The repository contains modular, standalone Node.js ES modules:
 | `search-jobs.mjs` | `node scripts/search-jobs.mjs --query "sde intern" --location "India" --days 3` | Merges JSearch & Google Jobs results, applies recency filters, and extracts stipends. |
 | `hunter.mjs` | `node scripts/hunter.mjs find --domain company.com --first John --last Doe` | Verifies corporate email addresses via Hunter.io with confidence scores. |
 | `make-pdf.mjs` | `node scripts/make-pdf.mjs jobs/<slug>/resume.tex` | Compiles authentic Overleaf LaTeX via standalone Tectonic engine in ~1.8s & verifies single-page fit. |
-| `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --send` | Ingests sheets, validates MX/SMTP, extracts verified names, sends safe batches with jitter, or reports daily summary (`--daily-report`). |
+| `cold-email-batch.mjs` | `node scripts/cold-email-batch.mjs --send` | Ingests sheets, verifies MX/SMTP (with catch-all probe) + Verification API cascade, holds unconfirmed catch-alls, sends safe batches with jitter, or reports daily summary (`--daily-report`, `--verify <email>`, `--reverify`). |
 | `schedule-cold-email.mjs` | `node scripts/schedule-cold-email.mjs register --time 10:00` | Registers Indestructible 4-Trigger Windows Task Scheduler (10 AM + Lid Opening/Wake + Unlock + Logon catch-up) for silent daily outreach. |
 | `run-daily-silent.vbs` | `wscript scripts/run-daily-silent.vbs` | Native Windows silent background runner (SW_HIDE) executing daily batches without any CMD/terminal window popup. |
 | `check-posting.mjs`| `node scripts/check-posting.mjs --url "<apply-url>"` | Validates if Greenhouse, Lever, or Ashby job postings are still active. |
@@ -115,6 +120,13 @@ JSEARCH_RAPIDAPI_KEY=your_rapidapi_key
 
 # Optional: SerpApi for Google Jobs engine
 SERPAPI_KEY=your_serpapi_key
+
+# Optional: Email Verification APIs (recommended for Catch-All / Port-25 blocked domains)
+# QuickEmailVerification offers 100 free checks/day (no credit card)
+QUICKEMAILVERIFICATION_API_KEY=your_quickemailverification_api_key
+EMAILVALIDATION_API_KEY=
+ZEROBOUNCE_API_KEY=
+ABSTRACT_EMAIL_API_KEY=
 
 # Optional: Hunter.io for finding & verifying corporate emails
 HUNTER_API_KEY=your_hunter_api_key
